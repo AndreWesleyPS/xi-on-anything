@@ -21229,6 +21229,33 @@ static int dev_has(VkPhysicalDevice d, const char *name)
 	return has;
 }
 
+/*
+ * Vulkan 1.4.370 dropped the portability subset. Older layers require it
+ * when advertised. The validation layer can differ from the build headers.
+ */
+static uint32_t portability_spec(const char *layer)
+{
+	uint32_t n = 0, version = VK_HEADER_VERSION_COMPLETE;
+	VkLayerProperties *props;
+
+	if (!layer ||
+	    vkEnumerateInstanceLayerProperties(&n, NULL) != VK_SUCCESS || !n)
+		return version;
+	props = calloc(n, sizeof(*props));
+	if (!props)
+		return version;
+	if (vkEnumerateInstanceLayerProperties(&n, props) == VK_SUCCESS) {
+		for (uint32_t i = 0; i < n; ++i) {
+			if (!strcmp(props[i].layerName, layer)) {
+				version = props[i].specVersion;
+				break;
+			}
+		}
+	}
+	free(props);
+	return version;
+}
+
 /* Whether the loader lists instance extension name. */
 static int inst_has(const char *name)
 {
@@ -21621,9 +21648,13 @@ int gfx_init(void *window, int vsync)
 	qi.pQueuePriorities = &prio;
 	const char *dext[8] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 	uint32_t ndext = 1;
-	/* a driver over another API must have its limits enabled */
-	if (dev_has(g_phys, "VK_KHR_portability_subset"))
-		dext[ndext++] = "VK_KHR_portability_subset";
+
+	if (dev_has(g_phys, "VK_KHR_portability_subset")) {
+		const char *layer = ici.enabledLayerCount ? layers[0] : NULL;
+
+		if (portability_spec(layer) < VK_MAKE_API_VERSION(0, 1, 4, 370))
+			dext[ndext++] = "VK_KHR_portability_subset";
+	}
 	if (g_surface)
 		dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 	g_has_timing &= g_surface != VK_NULL_HANDLE;
