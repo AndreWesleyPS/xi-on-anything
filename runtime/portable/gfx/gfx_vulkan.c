@@ -17564,7 +17564,7 @@ static const char SHAFT_GLSL[] =
 	"layout(location = 0) out vec4 oc;\n"
 	"layout(set = 0, binding = 1) uniform sampler2D t0;\n"
 	"#ifdef SHAFT_MARCH\n"
-	"layout(location = 1) out float ot; // what gets through (the fog volume's)\n"
+	"layout(location = 1) out vec2 td;\n"
 	"layout(set = 0, binding = 2) uniform sampler2DArrayShadow t1;\n" AIR_GLSL
 	"#else\n"
 	"layout(set = 0, binding = 2) uniform sampler2D t1;\n"
@@ -17578,6 +17578,10 @@ static const char SHAFT_GLSL[] =
 	"  float l = length(v);\n"
 	"  dist = sky ? u.cam.w : min(l, u.cam.w);\n"
 	"  return v / max(l, 1e-4);\n"
+	"}\n"
+	"float su_phase(float g, float mu) {\n"
+	"  float d = max(1.0 + g * g - 2.0 * g * mu, 1e-4);\n"
+	"  return min(0.25 * (1.0 - g * g) / pow(d, 1.5), 1.0);\n"
 	"}\n"
 	"#if defined(SHAFT_MARCH)\n"
 	"// low, smooth noise for the ground fog: value noise, two octaves, 0..1\n"
@@ -17594,7 +17598,7 @@ static const char SHAFT_GLSL[] =
 	"float su_depth(vec2 fp) { return texelFetch(t0, ivec2(clamp(fp, u.vp.xy, u.vp.xy + u.vp.zw - 1.0)), 0).r; }\n"
 	"// the ray to the surface (or as far as the rays go): steps spread as the square of their order, the first by this\n"
 	"// pixel's jitter; the light in-scattered, each step lit where the cascades see the sun. In the fog volume the air's\n"
-	"// own light too, the ground mist over the surface the ray ends on and the lamps' halos; ot what gets through\n"
+	"// own light too, the ground mist over the surface the ray ends on and the lamps' halos\n"
 	"void main() {\n"
 	"  vec2 lp = floor(gl_FragCoord.xy);\n"
 	"  vec2 fp = u.vp.xy + (lp + 0.5) * (u.vp.zw * u.lo.zw);\n"
@@ -17606,7 +17610,7 @@ static const char SHAFT_GLSL[] =
 	"  int n = int(u.p.z);\n"
 	"  float g = u.sunc.w, mu = dot(dir, u.sun.xyz);\n"
 	"  // the forward lobe held to 1 (at g 0.6 it is 2.5 looking into the sun: the low sun washed the whole view out)\n"
-	"  float ph = min(0.25 * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5), 1.0);\n"
+	"  float ph = su_phase(g, mu);\n"
 	"  float ray = 0.75 * (1.0 + mu * mu);\n"
 	"  float T = 1.0, L = 0.0, ls = 0.0, lin = 0.0, llast = 1.0, A = 0.0;\n"
 	"  int cur_c = 0, mat_c = -1;\n"
@@ -17630,14 +17634,14 @@ static const char SHAFT_GLSL[] =
 	"    ls += lit, lin += inr, llast = lit;\n"
 	"    float a = rho * seg;\n"
 	"    L += T * a * lit;\n"
-	"    if (vol && !sky) A += T * a * (1.0 - u.fs.x * (1.0 - lit)); // the air's own light: the sky's, less in the sun's shadow\n"
+	"    if (vol) A += T * a * (1.0 - u.fs.x * (1.0 - lit));\n"
 	"    T *= exp(-a);\n"
 	"  }\n"
-	"  ot = sky ? 1.0 : T;\n"
+	"  td = vec2(T, dist);\n"
 	"  if (u.hist.z < 0.0) { oc = vec4(ls / float(n), lin / float(n), 0.0, dist); return; } // shafts_debug < 0\n"
 	"  vec3 o = u.sunc.rgb * (L * ph);\n"
+	"  if (vol) o += u.airc.rgb * (A * ray);\n"
 	"  if (vol && !sky) {\n"
-	"    o += u.airc.rgb * (A * ray);\n"
 	"    if (u.fv.z > 0.0) {\n"
 	"      // the ground mist: a layer some 1.5 units deep over the surface this ray ends on (the ground taken as level\n"
 	"      // there), in drifting patches; its depth along the ray in closed form, lit as the surface is - only over\n"
@@ -17655,11 +17659,18 @@ static const char SHAFT_GLSL[] =
 	"      float sky_k = mix(1.0, 0.35 + 0.65 * llast, clamp(u.sun.w, 0.0, 1.0));\n"
 	"      o += (u.airc.rgb * (ray * sky_k) + u.sunc.rgb * (ph * llast)) * (T * am);\n"
 	"      T *= 1.0 - am;\n"
-	"      ot = T;\n"
+	"      td.x = T;\n"
 	"    }\n"
 	"    if (u.lt.z > 0.0 && u.fv.x > 0.0) o += air_lamps(u.lt, fp, u.cam.xyz, dir, dist, u.fv.x, u.fv.y, u.p.x, u.p.y);\n"
 	"  }\n"
-	"  oc = vec4(any(isnan(o)) || any(isinf(o)) ? vec3(0.0) : o, dist);\n"
+	/*
+	 * Far walls and sky share a distance at the fog limit. Keep the
+	 * shafts in alpha so the full-size depth can pick them alone for
+	 * the sky. Without the volume, alpha still holds the distance.
+	 */
+	"  vec4 light = vec4(o, vol ? L * ph : dist);\n"
+	"  light = mix(light, vec4(0.0), isnan(light));\n"
+	"  oc = mix(light, vec4(0.0), isinf(light));\n"
 	"}\n"
 	"#elif defined(SHAFT_RESOLVE)\n"
 	"// over frames: this frame's march and last frame's result where this texel's point was then, clamped to this frame's\n"
@@ -17668,36 +17679,32 @@ static const char SHAFT_GLSL[] =
 	"  ivec2 p = ivec2(gl_FragCoord.xy), hi = ivec2(u.lo.xy) - 1;\n"
 	"  vec4 c = texelFetch(t1, p, 0);\n"
 	"  if (u.hist.x <= 0.0) { oc = c; return; }\n"
-	"  vec3 mn = c.rgb, mx = c.rgb;\n"
+	"  vec4 mn = c, mx = c;\n"
 	"  for (int k = 0; k < 9; ++k) {\n"
 	"    if (k == 4) continue;\n"
-	"    vec3 v = texelFetch(t1, clamp(p + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), hi), 0).rgb;\n"
+	"    ivec2 q = clamp(p + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), hi);\n"
+	"    vec4 v = texelFetch(t1, q, 0);\n"
 	"    mn = min(mn, v), mx = max(mx, v);\n"
 	"  }\n"
 	"  vec2 fp = u.vp.xy + (vec2(p) + 0.5) * (u.vp.zw * u.lo.zw);\n"
 	"  float dist;\n"
 	"  vec3 dir = su_dir(fp, texelFetch(t0, ivec2(clamp(fp, u.vp.xy, u.vp.xy + u.vp.zw - 1.0)), 0).r, dist);\n"
-	"  vec4 pc = u.pvp * vec4(u.cam.xyz + dir * c.a - u.pcam.xyz, 1.0);\n"
+	"  vec4 pc = u.pvp * vec4(u.cam.xyz + dir * dist - u.pcam.xyz, 1.0);\n"
 	"  if (pc.w <= 1e-4) { oc = c; return; }\n"
 	"  vec2 uv = vec2(pc.x / pc.w * 0.5 + 0.5, 0.5 - pc.y / pc.w * 0.5);\n"
 	"  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { oc = c; return; }\n"
-	"  vec3 h = clamp(texture(t2, uv).rgb, mn, mx);\n"
-	"  oc = vec4(mix(c.rgb, h, u.hist.y), c.a);\n"
+	"  vec4 h = clamp(texture(t2, uv), mn, mx);\n"
+	"  oc = mix(c, h, u.hist.y);\n"
+	"  if (u.wind.w <= 0.5) oc.a = c.a;\n"
 	"}\n"
-	"#else\n"
-	"// onto the scene (screen-blended): the four small texels round each pixel, weighted by how near they are and how\n"
-	"// alike in distance; t0 the scene's depth, t1 the resolved shafts, t2 what got through (the fog volume's)\n" PBR_SKY_GLSL
+	"#else\n" AIR_GLSL PBR_SKY_GLSL
+	/* The scene depth selects shafts for the sky and fog for surfaces. */
 	"void main() {\n"
 	"  vec2 fp = gl_FragCoord.xy;\n"
 	"  float d0 = texelFetch(t0, ivec2(fp), 0).r, dist;\n"
-	"  bool sky = d0 >= 0.99999;\n"
-	"  if (sky) {\n"
-	"    dist = u.cam.w;\n"
-	"  } else {\n"
-	"    vec2 n = vec2((fp.x - u.vp.x) / u.vp.z * 2.0 - 1.0, 1.0 - (fp.y - u.vp.y) / u.vp.w * 2.0);\n"
-	"    vec4 w = u.ivp * vec4(n, d0, 1.0);\n"
-	"    dist = min(length(w.xyz / w.w), u.cam.w);\n"
-	"  }\n"
+	"  bool vol = u.wind.w > 0.5, sky = d0 >= 0.99999;\n"
+	"  bool beams = vol && sky && u.hist.z >= 0.0;\n"
+	"  vec3 dir = su_dir(fp, d0, dist);\n"
 	"  vec2 h = (fp - u.vp.xy) * (u.lo.xy / u.vp.zw) - 0.5;\n"
 	"  ivec2 b = ivec2(floor(h)), hi = ivec2(u.lo.xy) - 1;\n"
 	"  vec2 fr = h - vec2(b);\n"
@@ -17705,23 +17712,31 @@ static const char SHAFT_GLSL[] =
 	"  for (int k = 0; k < 4; ++k) {\n"
 	"    ivec2 o = ivec2(k & 1, k >> 1), q = clamp(b + o, ivec2(0), hi);\n"
 	"    vec4 t = texelFetch(t1, q, 0);\n"
+	"    vec2 td = vol ? texelFetch(t2, q, 0).rg : vec2(1.0, t.a);\n"
 	"    float w = (o.x != 0 ? fr.x : 1.0 - fr.x) * (o.y != 0 ? fr.y : 1.0 - fr.y) + 1e-3;\n"
-	"    w *= exp(-abs(t.a - dist) / (0.05 * dist + 0.5));\n"
-	"    sum += t.rgb * w, ws += w;\n"
-	"    if (u.wind.w > 0.5) tsum += texelFetch(t2, q, 0).r * w;\n"
+	"    w *= exp(-abs(td.y - dist) / (0.05 * dist + 0.5));\n"
+	"    sum += (beams ? u.sunc.rgb * t.a : t.rgb) * w;\n"
+	"    ws += w, tsum += td.x * w;\n"
+	"  }\n"
+	/* All four rays can miss a thin object. Use its own depth. */
+	"  if (vol && ws <= 1e-6 && u.hist.z >= 0.0) {\n"
+	"    float mu = dot(dir, u.sun.xyz);\n"
+	"    float ray = 0.75 * (1.0 + mu * mu);\n"
+	"    vec3 light = u.sunc.rgb * su_phase(u.sunc.w, mu);\n"
+	"    tsum = exp(-air_tau(u.p.x, u.p.y, dir, dist));\n"
+	"    sum = (light + (sky ? vec3(0.0) : u.airc.rgb * ray)) * (1.0 - tsum);\n"
+	"    ws = 1.0;\n"
 	"  }\n"
 	"  vec3 c = ws > 1e-6 ? sum / ws : vec3(0.0);\n"
 	"  if (u.hist.z != 0.0) { oc = vec4(clamp(c * abs(u.hist.z), 0.0, 1.0), 1.0); return; } // shafts_debug: the term alone\n"
-	"  if (u.wind.w > 0.5) { // the fog volume: the scene dimmed by the air, what it scatters added (premultiplied over)\n"
+	"  if (vol) {\n"
 	"    if (sky && u.fs.y > 0.5) {\n"
-	"      float sd;\n"
-	"      vec3 sdir = su_dir(fp, d0, sd);\n"
-	"      vec3 scol = pbr_eval_sky(sdir, u.sun.xyz, u.fs.z);\n"
+	"      vec3 scol = pbr_eval_sky(dir, u.sun.xyz, u.fs.z);\n"
 	"      oc = vec4(scol + max(c, 0.0), 1.0);\n"
 	"      return;\n"
 	"    }\n"
-	"    float a = sky ? 0.0 : clamp(1.0 - (ws > 1e-6 ? tsum / ws : 1.0), 0.0, 1.0);\n"
-	"    float r = u.hist.w > 0.0 ? 0.0 : (fract(sin(dot(fp, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;\n"
+	"    float a = sky ? 0.0 : clamp(1.0 - tsum / ws, 0.0, 1.0);\n"
+	"    float r = u.hist.w > 0.0 ? 0.0 : air_dither(fp) / 255.0;\n"
 	"    oc = vec4(max(c + r, 0.0), a);\n"
 	"    return;\n"
 	"  }\n"
@@ -17765,8 +17780,9 @@ static struct {
 		*h1; /* the depth of field at half size: colour and circle; gathered */
 	GfxTex *sh,
 		*shist[2]; /* the shafts at a third or a fifth of the size: this frame's march, the resolved two */
-	GfxTex *sht; /* what gets through, as marched (the fog volume's) */
+	GfxTex *sht; /* transmittance and distance for this frame */
 	int shist_at; /* which of shist[] the last frame wrote */
+	int sh_volume; /* history alpha holds the shafts */
 	uint64_t sh_serial; /* that frame (0: none) */
 	float sh_pvp[16],
 		sh_pcam[3]; /* its view's turn times projection, its camera */
@@ -17827,8 +17843,8 @@ static int post_init(VkFormat scene_fmt)
 			g_post.coc = post_pipeline("DOF_COC", F16, 0);
 			g_post.gather = post_pipeline("DOF_GATHER", F16, 0);
 			/*
-			 * The march: two targets, the in-scatter and distance,
-			 * and what gets through
+			 * Only the light is filtered over time. Keep the
+			 * distance and transmittance together.
 			 */
 			VkShaderModule fs = compile_with(
 				"#define SHAFT_MARCH\n", SHAFT_GLSL, 1);
@@ -17837,8 +17853,9 @@ static int post_init(VkFormat scene_fmt)
 					VK_DYNAMIC_STATE_VIEWPORT,
 					VK_DYNAMIC_STATE_SCISSOR
 				};
-				const VkFormat mf[2] = { F16,
-							 VK_FORMAT_R16_SFLOAT };
+				const VkFormat mf[2] = {
+					F16, VK_FORMAT_R16G16_SFLOAT
+				};
 				VkPipelineColorBlendAttachmentState b[2] = {
 					fs_blend(0), fs_blend(0)
 				};
@@ -18214,7 +18231,8 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		    g_post.shist[0]->w != lw || g_post.shist[0]->h != lh ||
 		    g_post.shist[1]->w != lw || g_post.shist[1]->h != lh;
 	if (!fx_tex(&g_post.sh, F16, lw, lh, GFX_USE_RT, 1) ||
-	    !fx_tex(&g_post.sht, VK_FORMAT_R16_SFLOAT, lw, lh, GFX_USE_RT, 1) ||
+	    !fx_tex(&g_post.sht, VK_FORMAT_R16G16_SFLOAT, lw, lh, GFX_USE_RT,
+		    1) ||
 	    !fx_tex(&g_post.shist[0], F16, lw, lh, GFX_USE_RT, 1) ||
 	    !fx_tex(&g_post.shist[1], F16, lw, lh, GFX_USE_RT, 1))
 		return;
@@ -18318,7 +18336,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	float jx = u.cam[0] - g_post.sh_pcam[0],
 	      jy = u.cam[1] - g_post.sh_pcam[1],
 	      jz = u.cam[2] - g_post.sh_pcam[2];
-	int have = !fresh && g_post.sh_serial &&
+	int have = !fresh && g_post.sh_serial && g_post.sh_volume == vol &&
 		   g_post.sh_serial + 1 == g_serial &&
 		   jx * jx + jy * jy + jz * jz < 25.0f && !cam_cut();
 	memcpy(u.pvp, g_post.sh_pvp, 64), memcpy(u.pcam, g_post.sh_pcam, 12);
@@ -18347,8 +18365,11 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	if (comp)
 		post_pass(color, 1, comp, fv, &u, sizeof u, comp_in, comp_s,
 			  tag);
-	g_post.shist_at ^= 1, g_post.sh_serial = g_serial;
-	memcpy(g_post.sh_pvp, VP, 64), memcpy(g_post.sh_pcam, u.cam, 12);
+	g_post.shist_at ^= 1;
+	g_post.sh_volume = vol;
+	g_post.sh_serial = g_fxs.shafts_debug < 0.0f ? 0 : g_serial;
+	memcpy(g_post.sh_pvp, VP, 64);
+	memcpy(g_post.sh_pcam, u.cam, 12);
 }
 
 static VkPipeline glow_depth_pipeline(VkFormat df, int stencil)
