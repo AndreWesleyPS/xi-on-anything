@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "addons/addons.h"
+#include "addons/d3d_ffi.h"
 #include "mods/mods.h"
 
 #ifdef FFXI_WII
@@ -131,6 +132,73 @@ void addons_frame(void)
 {
 }
 #endif
+/*
+ * host/svc/draw.c draws through the addon host's Direct3D overlay. With no
+ * overlay, its draws do nothing and its textures cannot be made.
+ */
+void xi_gui_d3d_layer(int layer)
+{
+	(void)layer;
+}
+void xi_gui_d3d_triangles(uint32_t tex, const XiD3DVert *v, uint32_t n,
+			  int blend, int src, int dst)
+{
+	(void)tex;
+	(void)v;
+	(void)n;
+	(void)blend;
+	(void)src;
+	(void)dst;
+}
+int xi_gui_d3d_text(const char *family, float size, int bold, int italic,
+		    const char *utf8, size_t len, float x, float y,
+		    uint32_t argb, float *w, float *h, int draw)
+{
+	(void)family;
+	(void)size;
+	(void)bold;
+	(void)italic;
+	(void)utf8;
+	(void)len;
+	(void)x;
+	(void)y;
+	(void)argb;
+	(void)draw;
+	if (w)
+		*w = 0;
+	if (h)
+		*h = 0;
+	return 0;
+}
+int xi_gui_d3d_texture_new(uint32_t id, int w, int h)
+{
+	(void)id;
+	(void)w;
+	(void)h;
+	return 0;
+}
+void xi_gui_d3d_texture_upload(uint32_t id, const uint8_t *bgra, int x, int y,
+			       int w, int h, int pitch)
+{
+	(void)id;
+	(void)bgra;
+	(void)x;
+	(void)y;
+	(void)w;
+	(void)h;
+	(void)pitch;
+}
+void xi_gui_d3d_texture_free(uint32_t id)
+{
+	(void)id;
+}
+uint8_t *xi_image_decode(const uint8_t *p, size_t n, XiImageInfo *info)
+{
+	(void)p;
+	(void)n;
+	(void)info;
+	return NULL;
+}
 int addons_control_frame(void)
 {
 	return 0;

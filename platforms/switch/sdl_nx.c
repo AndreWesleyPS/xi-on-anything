@@ -218,6 +218,16 @@ bool SDL_PollEvent(SDL_Event *e)
 	unlock(&g_qlock);
 	return any;
 }
+bool SDL_HasEvent(Uint32 type)
+{
+	bool has = false;
+
+	lock(&g_qlock);
+	for (unsigned i = g_qhead; i != g_qtail; i = (i + 1) % QUEUE)
+		has |= g_queue[i].type == type;
+	unlock(&g_qlock);
+	return has;
+}
 void SDL_PumpEvents(void)
 {
 	poll_input();
