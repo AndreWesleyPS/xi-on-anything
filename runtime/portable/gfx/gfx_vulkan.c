@@ -340,6 +340,9 @@ static int g_up_dirty; /* pending transfer writes in g_upcb */
  * in-flight frames never see an overwritten descriptor.
  */
 enum {
+	BINDLESS_TEX_MIN = 1024,
+	BINDLESS_CUBE_MIN = 64,
+	BINDLESS_SAMP_MIN = 64,
 	BINDLESS_TEX_MAX = 8192,
 	BINDLESS_CUBE_MAX = 256,
 	BINDLESS_SAMP_MAX = 256,
@@ -1347,10 +1350,18 @@ static const VkAccessFlags2 AS_WR_AC =
 static const VkAccessFlags2 AS_RD_AC =
 	VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
 
-static void bindless_init(void)
+static int bindless_supported(const VkDescriptorSetLayoutCreateInfo *dl)
 {
-	if (!g_has_bindless)
-		return;
+	VkDescriptorSetLayoutSupport support = {
+		VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT
+	};
+
+	vkGetDescriptorSetLayoutSupport(g_dev, dl, &support);
+	return support.supported;
+}
+
+static int bindless_layout(void)
+{
 	VkDescriptorSetLayoutBinding b[3] = {
 		{ 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_bindless.tex_cap,
 		  VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
@@ -1378,8 +1389,38 @@ static void bindless_init(void)
 	dl.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
 	dl.bindingCount = 3;
 	dl.pBindings = b;
-	if (vkCreateDescriptorSetLayout(g_dev, &dl, NULL, &g_bindless.dsl) !=
-	    VK_SUCCESS) {
+	/*
+	 * The image and sampler limits can each exceed what fits in one
+	 * set. Keep room for the scene's 2D textures and PBR maps first.
+	 */
+	if (!bindless_supported(&dl)) {
+		uint32_t lo = BINDLESS_TEX_MIN, hi = g_bindless.tex_cap;
+
+		b[1].descriptorCount = BINDLESS_CUBE_MIN;
+		b[2].descriptorCount = BINDLESS_SAMP_MIN;
+		while (lo <= hi) {
+			uint32_t n = (lo + hi) / 2;
+
+			b[0].descriptorCount = n;
+			if (bindless_supported(&dl))
+				lo = n + 1;
+			else
+				hi = n - 1;
+		}
+		if (hi < BINDLESS_TEX_MIN)
+			return 0;
+		b[0].descriptorCount = hi;
+		g_bindless.tex_cap = hi;
+		g_bindless.cube_cap = b[1].descriptorCount;
+		g_bindless.samp_cap = b[2].descriptorCount;
+	}
+	return vkCreateDescriptorSetLayout(g_dev, &dl, NULL, &g_bindless.dsl) ==
+	       VK_SUCCESS;
+}
+
+static void bindless_init(void)
+{
+	if (!g_has_bindless || !bindless_layout()) {
 		g_has_bindless = 0;
 		return;
 	}
@@ -21550,8 +21591,8 @@ int gfx_init(void *window, int vsync)
 			have12.descriptorBindingPartiallyBound &&
 			have12.runtimeDescriptorArray &&
 			have12.shaderSampledImageArrayNonUniformIndexing &&
-			max_si >= 1024 + BINDLESS_CUBE_MAX + 16 &&
-			max_sp >= 64 + 8;
+			max_si >= BINDLESS_TEX_MIN + BINDLESS_CUBE_MAX + 16 &&
+			max_sp >= BINDLESS_SAMP_MIN + 8;
 		if (bindless_ok) {
 			uint32_t si_avail = max_si - BINDLESS_CUBE_MAX - 16;
 			uint32_t sp_avail = max_sp - 8;
@@ -21588,6 +21629,8 @@ int gfx_init(void *window, int vsync)
 	};
 	en13.dynamicRendering = VK_TRUE;
 	en13.synchronization2 = VK_TRUE;
+	/* glslang can lower discard to OpDemoteToHelperInvocation. */
+	en13.shaderDemoteToHelperInvocation = VK_TRUE;
 	en13.pNext = g_has_rt ? &en_as : NULL;
 	VkPhysicalDeviceVulkan12Features en12 = {
 		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES
