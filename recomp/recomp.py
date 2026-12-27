@@ -12,10 +12,12 @@ Options:
   --hooks      Instructions where the host may step in (builds.json
                "hooks"). Before each one, the translation stores the guest's
                registers, calls rt_hook_<name> (a GuestFn in table.c, NULL
-               until the host sets it), and reloads them.
+               until the host's hook registry sets it, runtime.h), and
+               reloads them.
   --wraps      Functions the host may replace (builds.json "wraps").
                f_XXXXXXXX's translation becomes f_XXXXXXXX_body. f_XXXXXXXX
-               calls rt_wrap_<name> instead when the host sets it. The wrap
+               calls rt_wrap_<name> instead when the host's hook registry
+               sets it (runtime.h). The wrap
                runs at the function's entry (esp at the return address) and
                either calls rt_orig_<name> (the body) or returns for it
                (runtime.h rt_return). Direct calls, tail jumps and rt_table
@@ -323,7 +325,10 @@ def translation_key(args):
             files.append(pathlib.Path(path))
     versions = (sys.version, capstone.__version__, capstone.cs_version(),
                 pefile.__version__)
-    switches = {k: v for k, v in os.environ.items() if k.startswith('XI_')}
+    # Hosts built with different compilers share the same generated C.
+    compiler = {'XI_CC', 'XI_CXX', 'XI_MARCH', 'XI_CFLAGS', 'XI_GEN_DEBUG'}
+    switches = {k: v for k, v in os.environ.items()
+                if k.startswith('XI_') and k not in compiler}
     sources = [(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
                for p in files]
     inputs = json.dumps((vars(args), versions, switches, sources),

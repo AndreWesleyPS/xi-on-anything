@@ -6734,6 +6734,7 @@ static void water_bind(void)
 #define LAMP_MSL                                                                                                                                                                                                                        \
 	"struct LL { float4 pos, col, att, amb; };\n"                                                                                                                                                                                   \
 	"struct LU { float4 vp; float4 t; float4 k; };\n" /* k: the zone's cubes are there, a lamp's size (soft), taps */ /* the lamp's shadow at P: the cube face its direction falls in, the point pushed toward the lamp a little */ \
+	"static bool lamp_z(float m, float s) { return ((uint(m) >> (uint(s) - 1u)) & 1u) != 0u; }\n"                                                                                                                                   \
 	"static float lamp_shadow(depth2d_array<float> SM, depth2d_array<float> ZM, constant float4x4* M, uint s, float3 P,\n"                                                                                                          \
 	"                         float3 Lp, float3 N, bool zone, float ls, int nt) {\n"                                                                                                                                                \
 	"  constexpr sampler c(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);\n"                                                                                                                 \
@@ -6775,7 +6776,7 @@ static void water_bind(void)
 	"    float w = saturate(1.0 - q * q * q * q);\n"                                                                                                                                                                                \
 	"    float at = w * w / max(l.att.x + l.att.y * d + l.att.z * d * d, 1e-3);\n"                                                                                                                                                  \
 	"    amb += l.amb.rgb * at;\n"                                                                                                                                                                                                  \
-	"    float sh = l.att.w > 0.5 && U.t.z > 0.5 ? lamp_shadow(SM, ZM, SMM, uint(l.att.w) - 1u, Ps, l.pos.xyz, N, U.k.x > 0.5, soft ? U.k.y : 0.0, int(U.k.z)) : 1.0;\n"                                                            \
+	"    float sh = l.att.w > 0.5 && U.t.z > 0.5 ? lamp_shadow(SM, ZM, SMM, uint(l.att.w) - 1u, Ps, l.pos.xyz, N, lamp_z(U.k.x, l.att.w), soft ? U.k.y : 0.0, int(U.k.z)) : 1.0;\n"                                                 \
 	"    dif += l.col.rgb * at * sh * max(dot(N, v / max(d, 1e-4)), 0.0);\n"                                                                                                                                                        \
 	"    if (U.t.w > 0.5 && l.att.w > 0.5) amb += float3(1.0 - sh, sh, 0.0) * 4.0 * w;\n" /* scene_lamp_debug: red shadowed, green lit */                                                                                           \
 	"  }\n"                                                                                                                                                                                                                         \
@@ -7577,6 +7578,9 @@ static int world_init(void)
  * The list and the tiles live in the frame's ring, bound at 12-14 for both
  * passes.
  */
+/* Lamps that cast shadows at most (scene_lamp_shadows). */
+#define LAMP_SH 24
+
 static struct {
 	GfxWorldLight l[256];
 	uint32_t n;
@@ -7596,18 +7600,18 @@ static struct {
 	 */
 	id<MTLTexture> lsm;
 	uint32_t lsize, nsh;
-	float shpos[4][4]; /* the shadowed lamps' places (w: range) */
-	float shm[24][16]; /* their faces' matrices */
+	/* the shadowed lamps' places (w: range, 0 for a free slot) */
+	float shpos[LAMP_SH][4];
+	float shm[LAMP_SH * 6][16]; /* their faces' matrices */
 	uint64_t sh_serial; /* the frame they were drawn */
 	/*
-	 * The zone in the same lamps' cubes (zlsm, Depth32F), kept. Redrawn
-	 * when the shadowed lamps change, or every 600 frames for doors and
-	 * lifts.
+	 * The zone in the same lamps' cubes (zlsm, Depth32F), kept per slot.
+	 * A slot's is redrawn when its lamp changes, or every 600 frames for
+	 * doors and lifts.
 	 */
 	id<MTLTexture> zlsm;
-	float zpos[4][4];
-	uint32_t zn;
-	uint64_t z_serial;
+	float zpos[LAMP_SH][4];
+	uint64_t z_at[LAMP_SH]; /* the frame each was drawn, 0 none */
 	/* The frame's opaque zone items and world matrices, for the cubes. */
 	GfxWorldItem *zi;
 	float (*zw)[16];
@@ -7743,10 +7747,13 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 		 g_lamps.sh_serial + 1 == g_serial;
 	g_lamps.lu[6] = sh ? 1.0f : 0.0f,
 	g_lamps.lu[7] = g_fxs.scene_lamp_debug;
-	int zs = sh && g_lamps.zlsm && g_lamps.zn == g_lamps.nsh &&
-		 !memcmp(g_lamps.zpos, g_lamps.shpos,
-			 sizeof g_lamps.zpos[0] * g_lamps.nsh);
-	g_lamps.lu[8] = zs ? 1.0f : 0.0f;
+	uint32_t zmask = 0;
+	for (uint32_t k = 0; sh && g_lamps.zlsm && k < g_lamps.nsh; ++k)
+		if (g_lamps.z_at[k] && g_lamps.shpos[k][3] > 0.0f &&
+		    !memcmp(g_lamps.zpos[k], g_lamps.shpos[k], 16))
+			zmask |= 1u << k;
+	int zs = zmask != 0;
+	g_lamps.lu[8] = (float)zmask;
 	g_lamps.lu[9] = fmaxf(g_fxs.lamp_size, 0.0f) *
 			fmaxf(g_fxs.shadow_softness, 0.0f);
 	g_lamps.lu[10] = g_fxs.shadow_soft_q >= 1.5f ? 8.0f : 4.0f;
@@ -7778,11 +7785,13 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 			newTextureWithDescriptor:td];
 	}
 	[e setFragmentTexture:sh ? g_lamps.lsm : dummy atIndex:7];
-	if (sh)
-		[e setFragmentBytes:g_lamps.shm
-			     length:64 * 6 * g_lamps.nsh
-			    atIndex:15];
-	else
+	if (sh) {
+		id<MTLBuffer> mb;
+		NSUInteger mo;
+		size_t len = (size_t)64 * 6 * g_lamps.nsh;
+		memcpy(ring(len, 256, &mb, &mo), g_lamps.shm, len);
+		[e setFragmentBuffer:mb offset:mo atIndex:15];
+	} else
 		[e setFragmentBytes:g_lamps.shm length:64 atIndex:15];
 	return 1;
 }
@@ -8035,6 +8044,81 @@ void gfx_set_weather(int weather)
  * Keep a zone batch's opaque items and world matrices for lamp_zone_cubes at
  * the frame's end. A frame draws the zone in several batches.
  */
+/*
+ * The sun's or moon's light as the scene renderer lit the zone. The game's own
+ * draws give it only for some views.
+ */
+struct zone_light {
+	float col[3], amb[3], dir[4]; /* dir[3] 1 with a sun or moon up */
+};
+static struct {
+	struct zone_light l;
+	uint64_t at; /* the frame it is from */
+	/* this frame's lights so far, and how many instances each lit */
+	struct zone_light seen[8];
+	uint32_t count[8], n, best;
+} g_zl;
+
+/*
+ * Counts the lights of one of this frame's zone batches. Each part of a zone
+ * has its own (a roofed part none), and which parts are drawn depends on the
+ * view, so the zone's light is the one most of the frame's instances use.
+ */
+static void zone_light(const GfxWorldFrame *f)
+{
+	if (g_zl.at != g_serial) {
+		g_zl.n = 0;
+		g_zl.best = 0;
+	}
+	for (uint32_t i = 0; i < f->ninst; ++i) {
+		const GfxWorldInst *w = &f->inst[i];
+		struct zone_light l;
+		uint32_t k = 0;
+
+		memcpy(l.col, w->sun_col, sizeof(l.col));
+		memcpy(l.amb, w->ambient, sizeof(l.amb));
+		memcpy(l.dir, w->sun_dir, sizeof(l.dir));
+		while (k < g_zl.n && memcmp(&g_zl.seen[k], &l, sizeof(l)))
+			++k;
+		if (k == g_zl.n) {
+			if (k == 8)
+				continue;
+			g_zl.seen[k] = l;
+			g_zl.count[k] = 0;
+			g_zl.n++;
+		}
+		if (++g_zl.count[k] > g_zl.count[g_zl.best])
+			g_zl.best = k;
+	}
+	if (g_zl.n) {
+		g_zl.l = g_zl.seen[g_zl.best];
+		g_zl.at = g_serial;
+	}
+}
+
+/* Whether the scene renderer drew the zone lately. */
+static int zone_lit(void)
+{
+	return g_zl.at && g_zl.at + 2 >= g_serial;
+}
+
+/*
+ * The sun's or moon's color for the effects, or NULL when there is none, and
+ * the ambient light with it. The zone's own when it was drawn lately: a draw of
+ * the moon just outside the view brings a light of its own.
+ */
+static const float *scene_sun(const GfxScene *s, const float **amb)
+{
+	if (zone_lit()) {
+		if (amb)
+			*amb = g_zl.l.amb;
+		return g_zl.l.dir[3] > 0.0f ? g_zl.l.col : NULL;
+	}
+	if (amb)
+		*amb = s->ambient;
+	return s->sun_dir[3] != 0.0f ? s->sun_color : NULL;
+}
+
 static void lamp_zone_collect(const GfxWorldFrame *f)
 {
 	if (g_fxs.scene_lamp_zone <= 0.0f || g_fxs.scene_lamp_shadows <= 0.0f ||
@@ -8078,8 +8162,9 @@ static void lamp_zone_collect(const GfxWorldFrame *f)
 
 /*
  * Draw the frame's zone into the cubes of the lamps lamp_shadows_draw just
- * took, when they changed or every 600 frames. Read from the next frame on. The
- * zone is only what the game drew this frame, so nothing out of its view.
+ * took, a slot when its lamp changed or every 600 frames. Read from the next
+ * frame on. The zone is only what the game drew this frame, so nothing out of
+ * its view.
  */
 static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 {
@@ -8087,21 +8172,26 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 	    g_lamps.zc_serial != g_serial || !g_lamps.nzi || !g_shd.zone[0] ||
 	    !g_shd.zone[1])
 		return;
-	int same = g_lamps.zn == g_lamps.nsh && g_lamps.z_serial &&
-		   g_serial - g_lamps.z_serial < 600 &&
-		   !memcmp(g_lamps.zpos, g_lamps.shpos,
-			   sizeof g_lamps.zpos[0] * g_lamps.nsh);
-	if (same)
+	/* Two slots a frame at most, so a new room does not stall. */
+	uint32_t todo[2], ntodo = 0;
+	for (uint32_t k = 0; k < g_lamps.nsh && ntodo < 2; ++k)
+		if (g_lamps.shpos[k][3] > 0.0f &&
+		    (!g_lamps.z_at[k] || g_serial - g_lamps.z_at[k] >= 600 ||
+		     memcmp(g_lamps.zpos[k], g_lamps.shpos[k], 16)))
+			todo[ntodo++] = k;
+	if (!ntodo)
 		return;
 	uint32_t size = g_lamps.lsize;
 	if (!g_lamps.zlsm || g_lamps.zlsm.width != size) {
+		memset(g_lamps.z_at, 0, sizeof g_lamps.z_at);
 		[g_lamps.zlsm release];
 		MTLTextureDescriptor *td = [MTLTextureDescriptor
 			texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
 						     width:size
 						    height:size
 						 mipmapped:NO];
-		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
+		td.textureType = MTLTextureType2DArray,
+		td.arrayLength = LAMP_SH * 6;
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
@@ -8114,7 +8204,8 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 	NSUInteger wo;
 	memcpy(ring((size_t)g_lamps.nzw * 64, 256, &wb, &wo), g_lamps.zw,
 	       (size_t)g_lamps.nzw * 64);
-	for (uint32_t layer = 0; layer < 6 * g_lamps.nsh; ++layer) {
+	for (uint32_t li = 0; li < 6 * ntodo; ++li) {
+		uint32_t layer = todo[li / 6] * 6 + li % 6;
 		const float *L = g_lamps.shpos[layer / 6];
 		float reach = L[3] + 40.0f;
 		MTLRenderPassDescriptor *rp =
@@ -8161,8 +8252,9 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 		}
 		[e endEncoding];
 	}
-	memcpy(g_lamps.zpos, g_lamps.shpos, sizeof g_lamps.zpos);
-	g_lamps.zn = g_lamps.nsh, g_lamps.z_serial = g_serial;
+	for (uint32_t i = 0; i < ntodo; ++i)
+		memcpy(g_lamps.zpos[todo[i]], g_lamps.shpos[todo[i]], 16),
+			g_lamps.z_at[todo[i]] = g_serial;
 }
 
 static int world_draw(const GfxWorldFrame *f);
@@ -8247,6 +8339,7 @@ static int world_draw(const GfxWorldFrame *f)
 		if (gfx_tracing && (ao || isnan(gfx_trace.scene.ao_bound)))
 			gfx_trace.scene.ao_bound = (float)ao;
 		int spec = spec_bind(g_enc, shadow && pixel);
+		zone_light(f);
 		int lamps = pixel && lamps_bind(g_enc, f->view, f->proj, fa.vp);
 		float lod_bias = rt_upscaled() ? g_up.bias : 0.0f;
 		if (lamps)
@@ -9059,6 +9152,20 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 	return 1;
 }
 
+/* The shadow slot of the lamp at pos, or -1. */
+static int lamp_slot(const float *pos)
+{
+	for (int k = 0; k < LAMP_SH; ++k) {
+		float dx = pos[0] - g_lamps.shpos[k][0],
+		      dy = pos[1] - g_lamps.shpos[k][1],
+		      dz = pos[2] - g_lamps.shpos[k][2];
+		if (g_lamps.shpos[k][3] > 0.0f &&
+		    dx * dx + dy * dy + dz * dz < 0.01f)
+			return k;
+	}
+	return -1;
+}
+
 /*
  * The characters' layers are drawn at the frame's end, after all its draws,
  * into the frame's last command buffer. They cover all of the frame's
@@ -9067,19 +9174,18 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
  * before any character is known. So do its characters beyond the near ones, a
  * frame late.
  *
- * Draw the characters into the nearest lamps' cubes (scene_lamp_shadows of
- * them, those with a character in reach). Each face is a 90-degree perspective
- * from the lamp out to its range, six layers per lamp. A character is drawn
- * into the faces of the lamps it stands near. Called from shadow_frame_end with
- * the frame's taken characters.
+ * Draw the characters into the shadowed lamps' cubes. Each face is a 90-degree
+ * perspective from the lamp out to its range, six layers per lamp. A character
+ * is drawn into the faces of the lamps it stands near. Called from
+ * shadow_frame_end with the frame's taken characters.
  */
 static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 {
 	g_lamps.nsh = 0;
 	int want = (int)g_fxs.scene_lamp_shadows;
-	want = want < 0 ? 0 : want > 4 ? 4 : want;
+	want = want < 0 ? 0 : want > LAMP_SH ? LAMP_SH : want;
 	if (g_fxs.scene_lamps <= 0.0f || !want || g_lamps.set != g_serial ||
-	    !g_lamps.n || !g_shd.nitems || !g_shd.chars)
+	    !g_lamps.n || !g_shd.chars)
 		return;
 	uint32_t size = (uint32_t)g_fxs.scene_lamp_shadow_size;
 	size = size < 64 ? 64 : size > 1024 ? 1024 : size;
@@ -9090,7 +9196,8 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 						     width:size
 						    height:size
 						 mipmapped:NO];
-		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
+		td.textureType = MTLTextureType2DArray,
+		td.arrayLength = LAMP_SH * 6;
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
@@ -9100,25 +9207,26 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 		if (!g_lamps.lsm)
 			return;
 	}
-	/* The lamps nearest the camera with a character in reach. */
-	float best[4] = { 1e30f, 1e30f, 1e30f, 1e30f };
-	int pick[4] = { -1, -1, -1, -1 };
+	/*
+	 * The lamps whose light comes nearest the camera, characters or not:
+	 * a lamp without a shadow lights through walls. One already shadowed
+	 * keeps its slot, and so its zone cube, while it stays among them.
+	 */
+	float best[LAMP_SH];
+	int pick[LAMP_SH];
+	for (int j = 0; j < want; ++j)
+		best[j] = 1e30f, pick[j] = -1;
+	float far = fmaxf(g_fxs.scene_lamp_far, 1.0f);
 	for (uint32_t i = 0; i < g_lamps.n; ++i) {
 		const GfxWorldLight *l = &g_lamps.l[i];
-		float r = l->pos[3] + 1.5f;
-		int near = 0;
-		for (uint32_t k = 0; k < g_shd.nitems && !near; ++k) {
-			const float *a = g_shd.items[k].at;
-			float dx = a[0] - l->pos[0], dy = a[1] - l->pos[1],
-			      dz = a[2] - l->pos[2];
-			near = dx * dx + dy * dy + dz * dz < r * r;
-		}
-		if (!near)
-			continue;
 		float cx = l->pos[0] - g_lamps.cam[0],
 		      cy = l->pos[1] - g_lamps.cam[1],
 		      cz = l->pos[2] - g_lamps.cam[2];
-		float d = cx * cx + cy * cy + cz * cz;
+		float d = sqrtf(cx * cx + cy * cy + cz * cz) - l->pos[3];
+		if (d > far)
+			continue;
+		if (lamp_slot(l->pos) >= 0)
+			d -= 4.0f; /* so two lamps at a like distance do not swap */
 		for (int j = 0; j < want; ++j)
 			if (d < best[j]) {
 				for (int m = want - 1; m > j; --m)
@@ -9127,6 +9235,26 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 				best[j] = d, pick[j] = (int)i;
 				break;
 			}
+	}
+	int used[LAMP_SH] = { 0 }, slot[LAMP_SH];
+	for (int j = 0; j < want && pick[j] >= 0; ++j) {
+		slot[j] = lamp_slot(g_lamps.l[pick[j]].pos);
+		if (slot[j] >= 0)
+			used[slot[j]] = 1;
+	}
+	for (int k = 0; k < LAMP_SH; ++k)
+		if (!used[k])
+			g_lamps.shpos[k][0] = g_lamps.shpos[k][1] =
+				g_lamps.shpos[k][2] = 1e30f,
+			g_lamps.shpos[k][3] = 0.0f;
+	uint32_t ns = 0;
+	for (int j = 0; j < want && pick[j] >= 0; ++j) {
+		int k = slot[j];
+		for (k = k >= 0 ? k : 0; slot[j] < 0 && used[k]; ++k)
+			;
+		used[k] = 1;
+		memcpy(g_lamps.shpos[k], g_lamps.l[pick[j]].pos, 16);
+		ns = (uint32_t)k + 1 > ns ? (uint32_t)k + 1 : ns;
 	}
 	static const float AX[6][3][3] = {
 		/* Each face: right, up, forward. */
@@ -9137,24 +9265,21 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 		{ { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0, 1 } },
 		{ { -1, 0, 0 }, { 0, -1, 0 }, { 0, 0, -1 } }
 	};
-	uint32_t ns = 0;
-	for (int j = 0; j < want && pick[j] >= 0; ++j, ++ns) {
-		const GfxWorldLight *l = &g_lamps.l[pick[j]];
-		memcpy(g_lamps.shpos[ns], l->pos, 16);
-		float n = 0.05f, f = fmaxf(l->pos[3], 0.5f), A = f / (f - n),
+	for (uint32_t k = 0; k < ns; ++k) {
+		const float *lp = g_lamps.shpos[k];
+		if (lp[3] <= 0.0f)
+			continue;
+		float n = 0.05f, f = fmaxf(lp[3], 0.5f), A = f / (f - n),
 		      B = -n * f / (f - n);
 		for (int fc = 0; fc < 6; ++fc) {
 			const float *R = AX[fc][0];
 			const float *U = AX[fc][1];
 			const float *F = AX[fc][2];
-			float *M = g_lamps.shm[ns * 6 + fc];
+			float *M = g_lamps.shm[k * 6 + fc];
 			memset(M, 0, 64);
-			float lr = R[0] * l->pos[0] + R[1] * l->pos[1] +
-				   R[2] * l->pos[2];
-			float lu = U[0] * l->pos[0] + U[1] * l->pos[1] +
-				   U[2] * l->pos[2];
-			float lf = F[0] * l->pos[0] + F[1] * l->pos[1] +
-				   F[2] * l->pos[2];
+			float lr = R[0] * lp[0] + R[1] * lp[1] + R[2] * lp[2];
+			float lu = U[0] * lp[0] + U[1] * lp[1] + U[2] * lp[2];
+			float lf = F[0] * lp[0] + F[1] * lp[1] + F[2] * lp[2];
 			for (int a = 0; a < 3; ++a)
 				M[4 * a + 0] = R[a], M[4 * a + 1] = U[a],
 					  M[4 * a + 2] = F[a] * A,
@@ -9171,7 +9296,7 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 	rp.depthAttachment.loadAction = MTLLoadActionClear;
 	rp.depthAttachment.clearDepth = 1.0;
 	rp.depthAttachment.storeAction = MTLStoreActionStore;
-	rp.renderTargetArrayLength = 24;
+	rp.renderTargetArrayLength = LAMP_SH * 6;
 	ts_mark(rp, GFX_PASS_LAMPS);
 	id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 	[e setViewport:(MTLViewport){ 0, 0, (double)size, (double)size, 0, 1 }];
@@ -9190,7 +9315,11 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 	[e setFragmentBytes:cu length:sizeof cu atIndex:2];
 	[e setVertexBuffer:pb offset:po atIndex:3];
 	[e setVertexBuffer:sb offset:so atIndex:4];
-	[e setVertexBytes:g_lamps.shm length:64 * 6 * ns atIndex:7];
+	id<MTLBuffer> mb;
+	NSUInteger mo;
+	memcpy(ring((size_t)64 * 6 * ns, 256, &mb, &mo), g_lamps.shm,
+	       (size_t)64 * 6 * ns);
+	[e setVertexBuffer:mb offset:mo atIndex:7];
 	for (uint32_t i = 0; i < g_shd.nitems; ++i) {
 		const ShItem *it = &g_shd.items[i];
 		for (uint32_t k = 0; k < ns; ++k) {
@@ -10305,8 +10434,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 	memcpy(u.m, g_shd.u.m, sizeof u.m),
 		memcpy(u.cas, g_shd.u.cas, sizeof u.cas);
 	/* The haze: as thick as the game's fog, thicker the nearer its end. */
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								1000.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 1000.0f;
 	fog_end = fminf(fmaxf(fog_end, 30.0f), 3000.0f);
 	memcpy(u.cam, g_shd.u.cam, 12);
 	u.cam[3] = fminf(fmaxf(g_fxs.shafts_dist, 10.0f), fog_end * 1.5f);
@@ -10317,9 +10445,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 	 * The light: this frame's sun or moon color, as strong as the shadows.
 	 */
 	float sc[3] = { 1.0f, 0.95f, 0.85f };
-	if (s->sun_dir[3] != 0.0f)
-		sc[0] = s->sun_color[0], sc[1] = s->sun_color[1],
-		sc[2] = s->sun_color[2];
+	const float *zs = scene_sun(s, NULL);
+
+	if (zs)
+		memcpy(sc, zs, sizeof(sc));
 	/*
 	 * Strongest with the light low (long paths through haze, the look of
 	 * dawn and dusk). About a quarter of that overhead, since clear midday
@@ -10515,8 +10644,7 @@ static float fog_at_cam(float sigma, float cam_y)
 
 static float fog_sigma(const GfxScene *s)
 {
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								600.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 600.0f;
 	fog_end = fminf(fmaxf(fog_end, 20.0f), 3000.0f);
 	float k = fmaxf(g_fxs.fog_density, 0.0f) * 3.2f /
 		  fog_end; /* exp(-3.2): 4% */
@@ -10556,16 +10684,19 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	      vh = (float)s->vp[3];
 	if (vw < 16 || vh < 16 || vx + vw > ct.width || vy + vh > ct.height)
 		vx = vy = 0, vw = (float)ct.width, vh = (float)ct.height;
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								600.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 600.0f;
 	u.cam[0] = iv[12], u.cam[1] = iv[13], u.cam[2] = iv[14],
 	u.cam[3] = fminf(fmaxf(fog_end, 20.0f), 3000.0f) * 1.5f;
 	/*
-	 * Toward the sun or moon in world space; the scene's is in camera
-	 * space.
+	 * Toward the sun or moon in world space: the zone's, or else the
+	 * scene's, which is in camera space.
 	 */
 	float sd[3] = { 0, -1, 0 };
-	if (s->sun_dir[3] != 0.0f)
+
+	if (zone_lit()) {
+		if (g_zl.l.dir[3] > 0.0f)
+			memcpy(sd, g_zl.l.dir, sizeof(sd));
+	} else if (s->sun_dir[3] != 0.0f)
 		for (int j = 0; j < 3; ++j)
 			sd[j] = s->sun_dir[0] * iv[j] +
 				s->sun_dir[1] * iv[4 + j] +
@@ -10587,11 +10718,12 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	int shafts = g_fxs.post_shafts > 0.0f && g_shd.zmap &&
 		     g_shd.cframe == g_serial && g_shd.u.dir[3] > 0.0f;
 	float up = fmaxf(-u.sun[1], 0.0f), low = 1.0f - up;
+	const float *zs = scene_sun(s, NULL);
+
 	for (int c = 0; c < 3; ++c)
-		u.sunc[c] = shafts || s->sun_dir[3] == 0.0f ?
-				    0.0f :
-				    fmaxf(s->sun_color[c], 0.0f) *
-					    (0.15f + 0.6f * low * low);
+		u.sunc[c] = shafts || !zs ? 0.0f :
+					    fmaxf(zs[c], 0.0f) *
+						    (0.15f + 0.6f * low * low);
 	u.p[0] = fog_at_cam(fog_sigma(s), u.cam[1]),
 	u.p[1] = fmaxf(g_fxs.fog_thin, 0.0f),
 	u.p[2] = fmaxf(g_fxs.fog_lamps, 0.0f) *
@@ -12699,7 +12831,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 					gfx_normalize3(g_fx.sunw);
 				}
 				g_fx.sunw_seen = g_serial;
-				fx_ease(g_fx.suncol, s->sun_color, 3, 0.1f);
+				const float *zs = scene_sun(s, NULL);
+
+				fx_ease(g_fx.suncol, zs ? zs : s->sun_color, 3,
+					0.1f);
 			}
 			/*
 			 * Keep the sun for whatever needs it: shadows, god
@@ -12738,12 +12873,18 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 							    0.0f),
 						      1.0f);
 				if (own) {
-					float dl = 0.2126f * s->sun_color[0] +
-						   0.7152f * s->sun_color[1] +
-						   0.0722f * s->sun_color[2];
-					float al = 0.2126f * s->ambient[0] +
-						   0.7152f * s->ambient[1] +
-						   0.0722f * s->ambient[2];
+					const float *amb,
+						*zs = scene_sun(s, &amb);
+					static const float none[3];
+
+					if (!zs)
+						zs = none;
+					float dl = 0.2126f * zs[0] +
+						   0.7152f * zs[1] +
+						   0.0722f * zs[2];
+					float al = 0.2126f * amb[0] +
+						   0.7152f * amb[1] +
+						   0.0722f * amb[2];
 					float r = dl / fmaxf(dl + al, 1e-3f);
 					float want = fminf(
 						fmaxf((r - g_fxs.sun_direct) /

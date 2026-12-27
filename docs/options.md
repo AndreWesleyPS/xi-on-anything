@@ -1,8 +1,9 @@
 # Options catalog
 
 Every setting the client has, grouped by what it changes rather than where it lives. In game, the
-player-facing ones are under **Config › Advanced** (`host/modern.c`), in nine pages: Display,
-Graphics, Shadows, Lighting, Atmosphere, Water, Interface, Gamepad and Addons. The tree is at the end.
+player-facing ones are under **Config › Advanced** (`host/modern.c`), in ten pages: Display,
+Graphics, Shadows, Lighting, Atmosphere, Water, Interface, HUD, Gamepad and Addons. HUD is there only
+with a mod that fills it. The tree is at the end.
 
 Sources, as the tables abbreviate them:
 
@@ -42,6 +43,7 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | Background (world) resolution | | | | `FFXIBackground` | The world is drawn at the window's size times `render_scale` (below). `FFXI_WORLD_SIZE=<w>x<h>` sets another size; `FFXI_WORLD_SIZE=config` uses the settings file's (2048 / 4096 / 6144 / 8192, next start). Not on the Wii or Switch |
 | Frame rate | Display › [Performance] Frame Rate | | `--fps-divisor`, `--fps-limit` | | 30 (as shipped), 60 (default), 120, 144 or Uncapped (the last three only in game builds with frame sites in `recomp/meta/builds.json`, from `tools/version/frame_sites.py`; in others `--fps-divisor 0` is the game's own uncapped pacing, the world as fast as the frames). 60, 120 and 144 run uncapped held to that rate (60 only in those builds; in others it is the game's own pacing) (`--fps-limit n`; `FFXI_FPS_LIMIT=n` overrides); 30 does too where frames are timed to the display (`FFXI_DISPLAY_PACE`, [running.md](running.md#environment-variables)); uncapped keeps the world at its speed. `FFXI_VSYNC=0` lets it past the display. Behind another app, uncapped is held to 30 (`FFXI_BG_FPS`). The menus before the game keep the pace they have at 30 fps |
 | FPS counter | Display › [Performance] FPS Counter | `fps` | | | 1 shown |
+| Map | Display › [Map] Map | | | | Full Screen / Box; the `mapbox` mod, mods.cfg `[mapbox] on` (and `x`, `y`, `size`). Box puts the map (Main menu › Map) in a square over the world. You walk and turn the camera with it open, your marker follows you, the wheel zooms it, a left drag moves it and M closes it. Shift+drag moves the box and Shift+wheel sizes it, kept at once; the first open in a run says so in the chat log. Only in game builds with the mod's sites (`mods/mapbox/sites.json`); elsewhere the mod is not built and the row is absent |
 | GPU pick (Vulkan) | | | | | `FFXI_GPU` env |
 
 ## 2. Image quality and color
@@ -118,7 +120,7 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | Temporal AA at native size (Metal): MetalFX's temporal scaler at `render_scale` 1 too, in place of FXAA. Off, temporal runs only below 1. It cost about 3 ms over FXAA on an M1 Max. `FFXI_UP_SHADERWRITE=1` (env) makes every upscaled colour target shader-writable, as before, to compare | | `upscale_native` | 0 |
 | Upscaling: off / spatial / temporal; sharpening | Graphics › [Upscaling] Upscaling, Upscale Sharpening | `upscale`, `upscale_sharpen` | 0 / 0.25; Metal with MetalFX 2. Metal: MetalFX at a `render_scale` of 0.5 to under 1 (the menu's Off / Spatial / Temporal (beta); at 100% neither runs and FXAA does); temporal (2) is the sharp one (jittered, mip-biased, anti-aliased; at 1 only with `upscale_native`), spatial (1) is grainy without anti-aliased input. Windows (Direct3D 12) and Linux (Vulkan): 1 FSR 1 (EASU, then RCAS at `upscale_sharpen`); 2 on Windows AMD's FSR SDK (FSR 4 on a Radeon RX 6000 or later, FSR 3.1 on other GPUs; its DLLs beside `host64.exe`, which `tools/build.py` fetches; FSR 1 without them), on Linux FSR 1. Android and Web: none yet |
 | Lamps (scene 2, Metal and Vulkan): every lit lamp per pixel, faded at its range / reach / glow sprite and size | | `scene_lamps`, `scene_lamp_far`, `scene_lamp_glow`, `scene_lamp_glow_size` | 0 off (1: the game's strength) / 120 / 0 / 0.6 |
-| Lamps: on/off fade (seconds) / fire flicker / character shadows from the nearest lamps (0-4) and cube size / shadow debug | | `scene_lamp_fade`, `scene_lamp_flicker`, `scene_lamp_shadows`, `scene_lamp_shadow_size`, `scene_lamp_debug` | 1.5 / 0.06 / 4 / 256 / 0 |
+| Lamps: on/off fade (seconds) / fire flicker / shadows from the lamps nearest the camera (0-24) and cube size / shadow debug | | `scene_lamp_fade`, `scene_lamp_flicker`, `scene_lamp_shadows`, `scene_lamp_shadow_size`, `scene_lamp_debug` | 1.5 / 0.06 / 4 / 256 / 0 |
 | Lamps: the zone casts in those lamps' cubes too (what the game drew that frame; drawn again when the lamps change or every 600 frames) | Shadows › [Lamps] Walls Cast | `scene_lamp_zone` | 1 on (0: characters only) |
 | Low sun (scene renderer): the shadows' light never falls lower than this many degrees over the horizon, bearing kept / turned this many degrees south, so north and south walls don't stand edge-on to an east-west sun. Shadows also dip out for a few seconds as the game turns its light between sun and moon. 0: as the game has it | | `scene_shadow_low`, `scene_shadow_tilt` | 17 / 15 |
 | Night (scene renderer, eased through dusk and dawn by the sun's height): the moon's shadows' strength as a share of the sun's / their penumbra's width / the sun, moon and ambient light at midnight / a cool grey shift on them; lamps untouched | | `moon_shadow`, `moon_soft`, `night_exposure`, `night_tint` | 0.7 / 1.5 / 0.6 / 0.35 |
@@ -179,6 +181,7 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 
 | Setting | Menu | CLI | App | Default / range |
 |---|---|---|---|---|
+| Language of the game's text | | `--language en\|ja` | `FFXILanguage` | English / Japanese; next start |
 | Nameplate shape | Interface › [Nameplates] Shape | `--nameplates fix\|off` | `FFXINameplates` | Fixed (4:3) / Stretched; modern.cfg `nameplates` |
 | Nameplate size | Interface › [Nameplates] Size | `--nameplate-scale s\|sxXsy` | `FFXINameplateScale` | 1 (0.5–2 menu, 0.25–4 CLI); modern.cfg `nameplate_scale` |
 | Hide Trust | Interface › [Menus: Content] Trust | | | Show |
@@ -188,10 +191,21 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 | Hide Unity | Interface › [Menus: Status Pages] Unity | | | Show |
 | Hide Job Points | Interface › [Menus: Status Pages] Job Points | | | Show |
 | Hide Alter Ego Points | Interface › [Menus: Status Pages] Alter Ego Points | | | Show |
+| Item list rows | Interface › [Menus: Item Lists] Rows | | | 10 (10–30); the `itemrows` mod, mods.cfg `[itemrows] rows`. The Items list and the Mog House's inventory and storage lists, from the next time one opens. Only in game builds with the mod's sites (`mods/itemrows/sites.json`); elsewhere the mod is not built and the row is absent |
+| Auto-target | Interface › [Auto-target] Auto-target, Health, Claim, Swipe | | | Enemies After You / Any / Any / On; the `autotarget` mod, mods.cfg `[autotarget] on`, `health`, `claim`, `swipe`. When the game picks a target for you (the target cursor opening, Tab with nothing to cycle to), it takes the nearest enemy after you: engaged, and unclaimed or claimed by your party. One in front of you or the camera comes before one behind. Health: lowest or highest first. Claim: unclaimed (yellow) or claimed (red) first. With none, the game picks as before. Swipe: on a touch screen a quick sideways swipe targets the nearest thing beside the target on screen, in the camera's view; with nothing there the target stays. Chat: `/autotarget on|off`, `health any|lowest|highest`, `claim any|unclaimed|claimed`, and `left|right` (the swipes, for a key bind). Only in game builds with the mod's sites (`mods/autotarget/sites.json`) |
 | Menu buttons without the PC's light rim on their top and left edges, as on the PS2 (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | | fx `fix_button_rims` | 1 PS2; 0 as the PC draws them |
 | High Res Glyphs | Interface › [Text] High Res Glyphs | | | On / Off; modern.cfg `hires_glyphs`, `FFXI_HIRES_GLYPHS=0` for a run. The texture pack's glyph entries: the menu title font (`menu2fon`), the small label font and the nameplate font (`font/font`) as distance fields the shader cuts sharp at any size (Metal, Vulkan; `<hash>_<w>x<h>_sdf.dds`, `_sdfa.dds` premultiplied, made by `tools/make_menu2fon.py --sdf` and `tools/make_font_font.py`), and an 8x title font for the other back ends (`_hr.dds`). Off: the game's own images, or the ordinary pack entries. Takes at once |
 | Addon scale | Interface › [Addons] Addon Scale | | | 1 (0.5–3), apart from UI Scale; modern.cfg `addon_scale`. Addons draw, place and get the mouse in their own pixels, the back buffer's over this (Windower's UI resolution, Ashita's screen size); the overlay scales them up, ImGui's text made at that size |
 | Command key (macOS, iOS) | Interface › [Keyboard] Command Key | | | Command / Ctrl; modern.cfg `cmd_ctrl`. Ctrl: Command is the game's Ctrl on its side (DirectInput and window messages), and a Ctrl bind of an addon fires with it; the overlay's own text fields keep Command. On macOS the menu bar's Command shortcuts (Hide, Close, Minimize, Settings) are off while it is on, all but Quit (Command-Q) |
+
+### HUD
+
+What mods draw over the game. The page is listed only while a mod with rows on it is on.
+
+| Rows | Default |
+|---|---|
+| [Minimap] Minimap, Direction, Markers, Standing Still | On / North Up / All / Show; the `minimap` mod, mods.cfg `[minimap] shown`, `turn`, `dots`, `fade`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. Chat: `/minimap`, and `/minimap zoom\|size\|opacity [n]`, `reset` |
+| [TParty] Party TP, Target HP % | On / On; the `tparty` mod, mods.cfg `[tparty]` |
 
 ### Gamepad
 
@@ -332,7 +346,8 @@ Config
     ├── Display
     │   ├── [Window] ........ Window Mode, Resolution
     │   ├── [Scaling] ....... UI Scale, Interface Shape, Background Resolution
-    │   └── [Performance] ... Frame Rate, FPS Counter
+    │   ├── [Performance] ... Frame Rate, FPS Counter
+    │   └── [Map] ........... Map (the mapbox mod)
     ├── Graphics
     │   ├── [Quality] ....... Overall Quality, Renderer, Anti-Aliasing, Texture Filtering, Sharpening
     │   ├── [Upscaling] ..... Upscaling, Render Scale, Upscale Sharpening
@@ -364,7 +379,12 @@ Config
     │   ├── [Menus: Buttons]  Button Edges
     │   ├── [Text] .......... High Res Glyphs
     │   ├── [Addons] ........ Addon Scale
-    │   └── [Keyboard] ...... Command Key (macOS, iOS)
+    │   ├── [Keyboard] ...... Command Key (macOS, iOS)
+    │   ├── [Menus: Item Lists] Rows (the itemrows mod)
+    │   └── [Auto-target] ... Auto-target, Health, Claim, Swipe (the autotarget mod)
+    ├── HUD (with a mod that fills it)
+    │   ├── [Minimap] ....... Minimap, Direction, Markers, Standing Still (the minimap mod)
+    │   └── [TParty] ........ Party TP, Target HP % (the tparty mod)
     ├── Gamepad (also the game's Gamepad buttons)
     │   ├── [Buttons] ....... Select / Confirm, Cancel, Active Window, Main Menu, Autorun,
     │   │                     Macro Palette (Ctrl), Macro Palette (Alt), Heal / Lock Target,

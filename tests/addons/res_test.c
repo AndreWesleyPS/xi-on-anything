@@ -1,11 +1,13 @@
 /*
- * Cross-check of host/addons/res.c (the DAT resource reader) and its Lua
+ * Cross-check of host/svc/res.c (the DAT resource reader) and its Lua
  * binding against Windower's generated resources
  * (addon-deps/Resources/resources_data/<name>.lua).
  *
  * Build (from the repo root):
- *   cc -std=c11 -O2 -Ihost/addons -Iruntime -Iruntime/portable -Ithird_party/luajit/src tests/addons/res_test.c \
- *      host/addons/res.c host/addons/res_lua.c runtime/portable/vfs.c runtime/portable/plat_posix.c \
+ *   cc -std=c11 -O2 -Ihost/svc -Ihost/addons -Iruntime -Iruntime/portable \
+ *      -Ithird_party/luajit/src <this file> host/svc/res.c \
+ *      host/addons/res_lua.c runtime/portable/vfs.c \
+ *      runtime/portable/plat_posix.c \
  *      build/third_party/luajit.a -lm -lpthread -o build/res_test
  * Run:
  *   build/res_test ["<FINAL FANTASY XI folder>" [<resources_data folder>]]
@@ -163,7 +165,9 @@ static const char *const g_script =
 	"-- a Japanese sender's token (lang byte 01) reads in the reader's language\n"
 	"expect('to_utf8 auto-translate from ja', res.to_utf8('\\253\\002\\001\\001\\001\\253') == '{Nice to meet you.}')\n"
 	"expect('auto-translate default en', res.auto_translate(2, 0, 1, 1, true) == 'Nice to meet you.')\n"
+	"expect('default lang en', res.default_lang() == 2)\n"
 	"res.set_default_lang(1)\n"
+	"expect('default lang ja', res.default_lang() == 1)\n"
 	"expect('auto-translate default ja', res.auto_translate(2, 0, 1, 1, true) == res.auto_translate(2, 1, 1, 1, true))\n"
 	"expect('to_utf8 auto-translate en to ja', res.to_utf8('\\253\\002\\002\\001\\001\\253') == '{' .. res.auto_translate(2, 1, 1, 1, true) .. '}')\n"
 	"res.set_default_lang(2)\n"
