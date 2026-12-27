@@ -122,7 +122,8 @@ typedef struct GfxFsKey {
 	uint8_t flat;
 	uint8_t water; /* the back end's water (GfxDraw.water, the scene effects' water setting): 1 drawn
                     * over the scene behind it (an alpha-blended draw), 2 only its edges softened */
-	uint8_t pad[2];
+	uint8_t depth_only; /* Vulkan shadow maps have no color target. */
+	uint8_t pad;
 } GfxFsKey;
 
 /* The render pipeline beyond the functions: blending and the color write mask. */

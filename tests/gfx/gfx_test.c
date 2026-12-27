@@ -1322,7 +1322,7 @@ static void test_scene_sun_cache_tex(void)
 		{ -1, 0, 0 }, { 1, 0, 0 }, { -1, -3, 0 }, { 1, -3, 0 }
 	};
 	GfxBuf *b[3];
-	uint32_t opaque = 0xFFFFFFFFu;
+	const uint32_t texels[] = { 0xFFFFFFFFu, 0x00FFFFFFu };
 	gfx_fx_set("sun_casters", 0.0f); /* the zone casts too */
 	gfx_fx_set("temporal", 0.0f);
 	for (int k = 0; k < 3;
@@ -1333,8 +1333,8 @@ static void test_scene_sun_cache_tex(void)
 			sizeof card); /* a card of its own (its own entry in the cache) */
 		gfx_buf_upload(b[k], card, sizeof card);
 		GfxTex *t =
-			gfx_tex_create(GFX_TEX_2D, 21, 1, 1, 1, GFX_USE_SAMPLE);
-		gfx_tex_upload(t, 0, 0, &opaque, 4);
+			gfx_tex_create(GFX_TEX_2D, 21, 2, 1, 1, GFX_USE_SAMPLE);
+		gfx_tex_upload(t, 0, 0, texels, sizeof(texels));
 		for (int frame = 0; frame < 6;
 		     ++frame) /* past the frames a destroyed texture's views are kept for */
 		{
@@ -1349,10 +1349,16 @@ static void test_scene_sun_cache_tex(void)
 			uint32_t sh = spx(
 				64, 112,
 				0); /* the card's shadow: the floor 4 ahead */
-			if (frame == 1 && !mid)
+			if (frame == 1 && !mid) {
+				uint32_t edge = spx(76, 112, 0);
+
 				CHECK(sh <= 160,
-				      "sun cache: floor in the shadow of a textured card out of view %u (want shaded, from the cache)",
+				      "floor under opaque texel %u (want shade)",
 				      sh);
+				CHECK(alpha_test ? edge >= 245 : edge <= 160,
+				      "floor under clear texel %u (want %s)",
+				      edge, alpha_test ? "lit" : "shaded");
+			}
 			if (frame > 1 && !alpha_test)
 				CHECK(sh <= 160,
 				      "sun cache (frame %d): floor in the shadow of a card with no alpha test whose texture went %u (want shaded)",
