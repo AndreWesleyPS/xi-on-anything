@@ -22,7 +22,8 @@
         (host/svc), without the game (tests/svc/svc_test.c)
   python3 tools/build_posix.py pacetest                  frame pacing
         (host/pace.c) against a made-up display, without the game
-        (tests/host/pace_test.c), plus the group clock on Linux
+        (tests/host/pace_test.c), plus the frame timer on macOS and the
+        group clock on Linux
   python3 tools/build_posix.py giltest                   gil counter input
         (host/gil_input.h), without the game (tests/host/gil_input_test.c)
   python3 tools/build_posix.py datuitest --game <folder>  the game's UI art read from its DATs (host/ui/datui.c):
@@ -786,11 +787,16 @@ def svctest():
 
 
 def pacetest():
-    """Test display pacing and the Linux group clock without the game."""
+    """Test display pacing and platform timers without the game."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
     run(CC + CFLAGS + ['-I', 'host', '-o', 'build/pace_test',
                        'tests/host/pace_test.c', 'host/pace.c', '-lm'])
     run(['build/pace_test'])
+    if sys.platform == 'darwin':
+        run(CC + CFLAGS + ['-o', 'build/frame_timer_test',
+                           'tests/runtime/frame_timer_test.c',
+                           'runtime/portable/plat_posix.c'])
+        run(['build/frame_timer_test'])
     if sys.platform == 'linux':
         run(CC + CFLAGS + ['-I', 'host', '-o', 'build/group_clock_test',
                            'tests/host/group_clock_test.c',
