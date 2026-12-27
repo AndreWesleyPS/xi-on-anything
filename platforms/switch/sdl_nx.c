@@ -1678,3 +1678,22 @@ int SDL_SetAtomicInt(SDL_AtomicInt *a, int v)
 {
 	return __atomic_exchange_n(&a->value, v, __ATOMIC_SEQ_CST);
 }
+/* Over stat(). The host reads modify_time and tests that a path exists. */
+bool SDL_GetPathInfo(const char *path, SDL_PathInfo *info)
+{
+	struct stat st;
+
+	if (!path || stat(path, &st) != 0)
+		return false;
+	if (info) {
+		memset(info, 0, sizeof(*info));
+		info->type = S_ISREG(st.st_mode) ? SDL_PATHTYPE_FILE :
+			     S_ISDIR(st.st_mode) ? SDL_PATHTYPE_DIRECTORY :
+						   SDL_PATHTYPE_OTHER;
+		info->size = (Uint64)st.st_size;
+		info->create_time = (SDL_Time)st.st_ctime * 1000000000LL;
+		info->modify_time = (SDL_Time)st.st_mtime * 1000000000LL;
+		info->access_time = (SDL_Time)st.st_atime * 1000000000LL;
+	}
+	return true;
+}
