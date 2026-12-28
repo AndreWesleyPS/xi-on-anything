@@ -238,6 +238,7 @@ struct XiText {
 	int anchor = 0; /* Ashita's FrameAnchor: 0 TL, 1 TR, 2 BL, 3 BR */
 	int locked = 0, can_focus = 1;
 	int em = 0; /* size is the em (Windows fonts), not ImGui's line */
+	int above = 0; /* drawn over every primitive, as Windower does */
 	float ext_w = 0, ext_h = 0; /* as drawn last */
 	uint32_t order;
 	/* Cached font, parsed runs, and measured bounds. */
@@ -390,6 +391,7 @@ extern "C" int xi_text_set(uint32_t id, const char *f, double n, const char *s)
 	NUM("visible", visible);
 	NUM("x", x);
 	NUM("y", y);
+	NUM("above", above);
 	NUM("stroke_color", stroke_color);
 	NUM("stroke", stroke);
 	NUM("bg_visible", bg_visible);
@@ -434,6 +436,7 @@ extern "C" int xi_text_get(uint32_t id, const char *f, double *n,
 	NUM("x", x);
 	NUM("y", y);
 	NUM("color", color);
+	NUM("above", above);
 	NUM("stroke_color", stroke_color);
 	NUM("stroke", stroke);
 	NUM("bg_visible", bg_visible);
@@ -1585,7 +1588,7 @@ static int build_objects(void)
 {
 	g_objects->_ResetForNewFrame();
 	struct Item {
-		uint32_t order;
+		uint64_t order;
 		XiText *t;
 		XiPrim *p;
 	};
@@ -1593,7 +1596,8 @@ static int build_objects(void)
 	items.clear();
 	for (XiText *t : g_texts)
 		if (t->visible && !t->text.empty())
-			items.push_back({ t->order, t, NULL });
+			items.push_back({ (uint64_t)!!t->above << 32 | t->order,
+					  t, NULL });
 	for (XiPrim *p : g_prims)
 		if (p->visible)
 			items.push_back({ p->order, NULL, p });

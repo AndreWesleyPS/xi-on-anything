@@ -957,6 +957,8 @@ static void push_event(lua_State *L, const struct xi_event *e)
 		lua_setfield(L, -2, "flags");
 		lua_pushboolean(L, e->down);
 		lua_setfield(L, -2, "down");
+		lua_pushboolean(L, e->bound);
+		lua_setfield(L, -2, "bound");
 	}
 }
 

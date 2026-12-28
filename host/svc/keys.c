@@ -542,12 +542,15 @@ static int hook(const void *ev, int ww, int wh)
 		if (dik) {
 			if (!e->key.repeat)
 				g_down[dik] = (uint8_t)down;
-			if (!taken && !e->key.repeat && run_binds(dik, down))
+			int bound = !taken && !e->key.repeat &&
+				    run_binds(dik, down);
+			if (bound)
 				taken = 1;
 			struct xi_event k;
 			memset(&k, 0, sizeof k);
 			k.name = "key";
 			k.key = dik, k.down = down, k.blocked = taken;
+			k.bound = bound;
 			k.vk = (uint32_t)e->key.key;
 			/*
 			 * Window message lParam layout: repeat count bit 0,
