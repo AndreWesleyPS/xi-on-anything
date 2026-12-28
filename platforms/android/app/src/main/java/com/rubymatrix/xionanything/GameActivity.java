@@ -30,6 +30,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -69,6 +70,10 @@ public final class GameActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         if (mBrokenLibraries || mLayout == null)
             return;
+        /* Without this flag Android keeps a black bar where the navigation bar was, over the game and
+         * the touch controls, until the keyboard opens or the player leaves and comes back. */
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
         overlay = new Overlay(this);
         mLayout.addView(overlay,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
