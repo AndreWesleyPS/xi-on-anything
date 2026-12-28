@@ -13,6 +13,7 @@
 #ifdef FFXI_WII
 #include "../memsites.h"
 #endif
+#include "../gamecore/gamecore_config.h"
 #include "k32.h"
 #include "mods/mods.h" /* XI_MOD_<NAME>_OFF, for the mods' shims */
 #include "pe.h"
@@ -499,14 +500,22 @@ static void sh_InterlockedCompareExchange(Guest *g)
  * --- code pages and character types: Windows-1252 ---
  * Bytes map to the code points of the same value. 1252's 0x80-0x9F punctuation
  * is not distinguished.
+ *
+ * In Japanese the code page is 932, as on Japanese Windows: the C runtime in
+ * the game learns from it which bytes start a double-byte character. Text
+ * still converts byte for byte.
  */
+static int japanese(void)
+{
+	return gamecore_language() == GAMECORE_JAPANESE;
+}
 static void sh_GetACP(Guest *g)
 {
-	RET(1252, 0);
+	RET(japanese() ? 932 : 1252, 0);
 }
 static void sh_GetOEMCP(Guest *g)
 {
-	RET(437, 0);
+	RET(japanese() ? 932 : 437, 0);
 }
 static void sh_IsValidCodePage(Guest *g)
 {
@@ -519,6 +528,13 @@ static void sh_GetCPInfo(Guest *g)
 	memset(GUEST_PTR(p), 0, 20);
 	wr32(p, 1); /* MaxCharSize */
 	wr8(p + 4, '?'); /* DefaultChar */
+	if (japanese()) {
+		wr32(p, 2);
+		wr8(p + 6, 0x81); /* LeadByte ranges, first to last */
+		wr8(p + 7, 0x9F);
+		wr8(p + 8, 0xE0);
+		wr8(p + 9, 0xFC);
+	}
 	RET(1, 2);
 }
 
@@ -571,6 +587,8 @@ static void sh_WideCharToMultiByte(Guest *g)
 
 static unsigned fold(unsigned c, uint32_t flags)
 {
+	if (c >= 0x80 && japanese())
+		return c;
 	int upper = (c >= 'A' && c <= 'Z') ||
 		    (c >= 0xC0 && c <= 0xDE && c != 0xD7);
 	int lower = (c >= 'a' && c <= 'z') ||
@@ -625,6 +643,9 @@ static void sh_LCMapStringA(Guest *g)
 static uint16_t ctype1(unsigned c)
 {
 	uint16_t t = 0;
+
+	if (c >= 0x80 && japanese())
+		return 0;
 	if (c < 0x20 || c == 0x7F)
 		t |= 0x20; /* C1_CNTRL */
 	if (c == ' ' || (c >= 0x09 && c <= 0x0D))

@@ -1009,6 +1009,116 @@ char *res_utf8_dup(const char *in, int flags)
 	return p;
 }
 
+struct sjis_rev {
+	uint16_t cp, sjis;
+};
+
+/* Rows ED and EE repeat characters of FA to FC, which Windows prefers. */
+static int sjis_rank(uint16_t sjis)
+{
+	int lead = sjis >> 8;
+
+	return lead == 0xED || lead == 0xEE ? 0x10000 + sjis : sjis;
+}
+
+static int sjis_rev_cmp(const void *a, const void *b)
+{
+	const struct sjis_rev *x = a, *y = b;
+
+	if (x->cp != y->cp)
+		return x->cp < y->cp ? -1 : 1;
+	return sjis_rank(x->sjis) - sjis_rank(y->sjis);
+}
+
+/* The Shift-JIS double-byte character for a code point, or 0. */
+static uint16_t sjis_of(uint32_t cp)
+{
+	/* Keyboards differ from Windows on these: it has the second one. */
+	static const uint16_t same[][2] = {
+		{ 0x301C, 0xFF5E }, { 0x2212, 0xFF0D },
+		{ 0x2016, 0x2225 }, { 0x2014, 0x2015 },
+		{ 0x00A2, 0xFFE0 }, { 0x00A3, 0xFFE1 },
+		{ 0x00AC, 0xFFE2 }, { 0 },
+	};
+	static struct sjis_rev rev[60 * 189];
+	static size_t nrev;
+
+	if (!nrev) {
+		for (int lead = 0x81; lead <= 0xFC; ++lead)
+			for (int trail = 0x40; trail <= 0xFC; ++trail) {
+				uint32_t c = res_sjis_char((uint8_t)lead,
+							   (uint8_t)trail);
+
+				if (c)
+					rev[nrev++] = (struct sjis_rev){
+						(uint16_t)c,
+						(uint16_t)(lead << 8 | trail)
+					};
+			}
+		qsort(rev, nrev, sizeof(rev[0]), sjis_rev_cmp);
+	}
+	for (size_t i = 0; same[i][0]; ++i)
+		if (cp == same[i][0]) {
+			cp = same[i][1];
+			break;
+		}
+
+	size_t lo = 0, hi = nrev;
+
+	while (lo < hi) {
+		size_t mid = (lo + hi) / 2;
+
+		if (rev[mid].cp < cp)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	if (lo < nrev && rev[lo].cp == cp)
+		return rev[lo].sjis;
+	/* FFXI's Latin row (ffxi_latin) */
+	if (cp >= 0xA0 && cp <= 0xFF)
+		return (uint16_t)(0x8500 + cp - (cp < 0xBF ? 0x40 : 0x3F));
+	return 0;
+}
+
+size_t res_sjis(const char *utf8, char *out, size_t cap)
+{
+	const uint8_t *p = (const uint8_t *)utf8;
+	size_t n = 0;
+
+	if (!cap)
+		return 0;
+	while (*p) {
+		uint32_t c = *p++;
+		uint16_t s;
+
+		if (c >= 0x80) {
+			int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+
+			c &= 0x3Fu >> more;
+			for (; more && (*p & 0xC0) == 0x80; --more)
+				c = c << 6 | (*p++ & 0x3F);
+		}
+		if (c < 0x80)
+			s = (uint16_t)c;
+		else if (c == 0xA5) /* the yen sign has the backslash's code */
+			s = 0x5C;
+		else if (c >= 0xFF61 && c <= 0xFF9F) /* half-width katakana */
+			s = (uint16_t)(c - 0xFF61 + 0xA1);
+		else
+			s = sjis_of(c);
+		if (!s)
+			s = '?';
+		if (n + (s > 0xFF ? 2 : 1) >= cap)
+			break;
+		if (s > 0xFF)
+			out[n++] = (char)(s >> 8);
+		out[n++] = (char)s;
+	}
+	out[n] = 0;
+	return n;
+}
+
 /* ---- icons ---- */
 
 void res_icon_free(ResIcon *icon)

@@ -94,6 +94,12 @@ size_t res_utf8(const char *in, size_t len, char *out, size_t cap, int flags);
 /* The same into a new string the caller frees. NULL for NULL. */
 char *res_utf8_dup(const char *in, int flags);
 /*
+ * The other way, for typed text: UTF-8 to Shift-JIS, '?' for what the game
+ * has no character for. Never ends in half a character. Writes at most cap-1
+ * bytes plus a NUL and returns the length written.
+ */
+size_t res_sjis(const char *utf8, char *out, size_t cap);
+/*
  * One Shift-JIS double-byte character to its Unicode code point, or 0 if
  * unmapped.
  */
