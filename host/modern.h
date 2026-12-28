@@ -114,6 +114,7 @@ void modern_set_addons(const ModernAddons *ops);
  * sign-in screen).
  */
 void modern_open_gamepad(void);
+int modern_gamepad_open(void); /* nonzero while it is up */
 /*
  * Config > Shadows (58) as the player set it. The host holds the game's
  * value at Off while the sun's shadows draw; a set while held is kept for
@@ -141,7 +142,8 @@ void modern_pad_window_frame(void); /* each frame it is up, before drawing */
 /*
  * Row i, from 0. Returns its label, or NULL past the last row. kind is 0 for a
  * heading, 1 for a game function (its button), 2 for a stick axis (the
- * controller's own, host/padmap.c). help gets the row's help line.
+ * controller's own, host/padmap.c), 3 for the reset (modern_pad_set does it).
+ * help gets the row's help line.
  */
 const char *modern_pad_row(int i, int *kind, const char **help);
 int modern_pad_choices(int i);

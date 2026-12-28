@@ -1703,6 +1703,12 @@ extern "C" void xi_gui_gamepad(void)
 				if (help && *help && ImGui::IsItemHovered())
 					ImGui::SetTooltip("%s", help);
 				ImGui::TableSetColumnIndex(1);
+				if (kind == 3) {
+					if (ImGui::Button("Reset"))
+						modern_pad_set(i, 0);
+					ImGui::PopID();
+					continue;
+				}
 				ImGui::SetNextItemWidth(-FLT_MIN);
 				int cur = modern_pad_get(i);
 				if (ImGui::BeginCombo(

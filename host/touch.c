@@ -538,9 +538,11 @@ static void layout(SDL_Window *win, int controls)
 	int lobby = SDL_GetAtomicInt(&g_lobby);
 	/*
 	 * In the world the touch mods' own keys stand in for the pad, so only
-	 * the stick stays. The sign-in screens keep the whole pad.
+	 * the stick stays. The sign-in screens keep the whole pad, and so does
+	 * Config > Gamepad, which records its buttons.
 	 */
-	int stick_only = !lobby && touch_mods_on() && !g_editing;
+	int stick_only = !lobby && touch_mods_on() && !g_editing &&
+			 !modern_gamepad_open();
 	/* The lock goes under it in a phone's bar, right of it on an iPad. */
 	if (!stick_only)
 		add(C_LOCK, 0, GFX_TOUCH_BUTTON,
