@@ -103,9 +103,13 @@ int plat_commit(void *p, size_t size)
 	return end <= emscripten_get_heap_size() || emscripten_resize_heap(end);
 }
 
+/* Memory the heap has not grown to yet is zero, and writing it would trap. */
 void plat_decommit(void *p, size_t size)
 {
-	memset(p, 0, size);
+	size_t at = (size_t)(uintptr_t)p, end = emscripten_get_heap_size();
+
+	if (at < end)
+		memset(p, 0, size < end - at ? size : end - at);
 }
 
 /* The host's malloc (sbrk) may not grow into the guest's part of memory: linked with

@@ -361,14 +361,14 @@ int gwin_is_committed(uint32_t addr)
 #define CLASS_LARGE 0xFFFFu
 #define RUN 0x40000u
 /*
- * Zeroed memory after a large block. On Windows a block that size comes
- * from a heap segment with more memory after it, so a read past its end
- * finds bytes there. The game reads past a file's buffer when the file is
- * cut short (a damaged install's ROM/32/14.DAT, a battle motion file:
- * its last chunk claims 16 KB more than the file has), and here that read
- * would fault.
+ * Room after a large block, committed only when a file is read into the
+ * block (gheap_file_buffer). On Windows a block that size comes from a heap
+ * segment with more memory after it, so a read past its end finds bytes
+ * there. The game reads past a file's buffer when the file is cut short (a
+ * damaged install's ROM/32/14.DAT, a battle motion file: its last chunk
+ * claims 16 KB more than the file has), and here that read would fault.
  */
-#define LARGE_TAIL 0x10000u
+#define LARGE_TAIL 0x4000u
 
 static const uint32_t CLASS_SIZE[] = {
 	16,   32,   48,	  64,	80,   96,   112,   128,	  144,	 160,
@@ -506,7 +506,11 @@ uint32_t gheap_alloc(uint32_t size, int zero)
 			    alloc_fresh((uint32_t)total, &fresh) :
 			    gwin_alloc((uint32_t)total);
 #else
-		h = gwin_alloc((uint32_t)total + LARGE_TAIL);
+		h = gwin_reserve(0, (uint32_t)total + LARGE_TAIL);
+		if (h && !gwin_commit(h, (uint32_t)total)) {
+			gwin_release(h);
+			h = 0;
+		}
 #endif
 		if (!h)
 			return 0;
@@ -621,6 +625,36 @@ uint32_t gheap_size(uint32_t p)
 	return live(p) ? rd32(p - 8) : ~0u;
 }
 
+#ifdef FFXI_WII
+static int has_tail(uint32_t p)
+{
+	(void)p;
+	return 0;
+}
+#else
+static int has_tail(uint32_t p)
+{
+	return rd32(p - 4) == (TAG | CLASS_LARGE) &&
+	       gwin_is_committed(p + rd32(p - 8) + LARGE_TAIL - 1);
+}
+
+void gheap_file_buffer(uint32_t addr)
+{
+	uint32_t g = addr / GRANULE;
+
+	while (g && g_used[g] && !g_res[g])
+		--g;
+	if (!g_res[g])
+		return;
+
+	uint32_t p = g * GRANULE + 8;
+
+	/* From the block's start: Apple's pages are 16 KB, not our 4. */
+	if (live(p) && rd32(p - 4) == (TAG | CLASS_LARGE) && !has_tail(p))
+		gwin_commit(p - 8, rd32(p - 8) + 8 + LARGE_TAIL);
+}
+#endif
+
 uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 {
 	if (!p)
@@ -640,6 +674,8 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 				LARGE_TAIL :
 #endif
 			CLASS_SIZE[c];
+	int tail = has_tail(p);
+
 	if ((uint64_t)size + 8 <= capacity) {
 		if (c == CLASS_LARGE &&
 		    !gwin_commit(
@@ -649,6 +685,8 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 		if (zero && size > old)
 			memset(GUEST_PTR(p + old), 0, size - old);
 		wr32(p - 8, size);
+		if (tail)
+			gheap_file_buffer(p);
 #ifdef FFXI_WII
 		if (memsites_on)
 			memsites_block(p, size);
@@ -661,6 +699,8 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 	if (!q)
 		return 0;
 	memcpy(GUEST_PTR(q), GUEST_PTR(p), old < size ? old : size);
+	if (tail)
+		gheap_file_buffer(q);
 	gheap_free(p);
 	return q;
 }

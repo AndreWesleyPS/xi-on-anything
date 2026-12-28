@@ -761,13 +761,14 @@ def gfxtest_gl(env):
 
 
 def heaptest(env):
-    """Tests contended guest heap allocation without game data."""
-    sources = ['runtime\\portable\\plat_win.c',
-               'runtime\\portable\\gwin.c', 'tests\\runtime\\heap_lock_test.c']
-    objs = compile_stale(env, sources, 'build\\heaptest', [], CFLAGS64)
-    run(['link', '/nologo', '/OUT:build\\heap_lock_test.exe',
-         '/MACHINE:X64', 'synchronization.lib'] + objs, env)
-    run(['build\\heap_lock_test.exe'], env)
+    """Tests the guest heap without game data."""
+    for name in ('heap_lock_test', 'heap_tail_test'):
+        sources = ['runtime\\portable\\plat_win.c',
+                   'runtime\\portable\\gwin.c', f'tests\\runtime\\{name}.c']
+        objs = compile_stale(env, sources, f'build\\{name}', [], CFLAGS64)
+        run(['link', '/nologo', f'/OUT:build\\{name}.exe',
+             '/MACHINE:X64', 'synchronization.lib'] + objs, env)
+        run([f'build\\{name}.exe'], env)
 
 
 def sdltest(env):
