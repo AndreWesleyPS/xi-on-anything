@@ -389,9 +389,10 @@ static int host_command(const char *line)
 		 * Windower: bind key [up] command
 		 */
 		int arg = 1, up = 0;
-		if (!strcasecmp(w[arg], "down"))
+
+		if (!dbl && !strcasecmp(w[arg], "down"))
 			++arg;
-		else if (!strcasecmp(w[arg], "up"))
+		else if (!dbl && !strcasecmp(w[arg], "up"))
 			up = 1, ++arg;
 		if (arg >= n)
 			return chatf("usage: bind <key> <command>"), 1;
@@ -507,6 +508,9 @@ static int host_command(const char *line)
 	}
 	if (dbl && !strcasecmp(c, "wait"))
 		return 1; /* only for scripts and send_command chains */
+	/* Windower addons bind a key to "block" to keep it from the game. */
+	if (dbl && !strcasecmp(c, "block"))
+		return 1;
 	for (int i = 0; i < g_nwords; ++i)
 		if (!strcasecmp(c, g_words[i].word) &&
 		    g_words[i].fn(line, dbl))

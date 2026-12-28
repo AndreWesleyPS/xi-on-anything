@@ -33,6 +33,8 @@ windows, text and images over the game's frame.
 - **Native plugins** (Ashita and Windower DLLs) don't run: they're 32-bit Windows code. Some have
   native ports as mods ([mods.md](mods.md)): Windower's Timers is `mods/timers`, so addons that
   send `timers create` and `timers delete` work.
+- **HTTPS** is not supported: Windower's `ssl` library loads, but its requests fail. Plain HTTP
+  and sockets work.
 - **Which addon makes the game stutter**: `/addon prof` lists the addons by the time they take per
   second of play (`/addon prof <name>` for one addon's events, `/addon prof reset` to start
   counting again). Frames that come late are logged in `host64.log` with the addons' share of them.
