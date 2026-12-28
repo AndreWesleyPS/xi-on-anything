@@ -528,9 +528,9 @@ static ImFont *g_default_font;
  */
 static std::unordered_map<ImFont *, float> g_font_em;
 
-float xi_font_em_factor(const char *path)
+static float em_factor(const std::string &path)
 {
-	FILE *fp = fopen(path, "rb");
+	FILE *fp = fopen(path.c_str(), "rb");
 	if (!fp)
 		return 1.0f;
 	unsigned char b[4096];
@@ -816,7 +816,7 @@ static ImFont *font_for(const std::string &family, int bold, int italic)
 		f = ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(),
 							     16.0f, &cfg);
 		if (f)
-			g_font_em[f] = xi_font_em_factor(path.c_str());
+			g_font_em[f] = em_factor(path);
 	}
 	if (!f) {
 		xi_log_once(

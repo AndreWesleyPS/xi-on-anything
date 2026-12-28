@@ -43,6 +43,8 @@
 #include "host.h"
 #include "plat.h"
 
+/* A font with a table stb_truetype does not know must not stop the game. */
+#define STBTT_assert(x) ((void)sizeof(x))
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #if defined(__clang__)
@@ -185,6 +187,51 @@ static Face *folder_face(const char *key, const char *family, int bold,
 	return NULL;
 }
 
+int xi_font_has(const uint8_t *data, int index, uint32_t c, float *em_factor)
+{
+	stbtt_fontinfo info;
+	int off = stbtt_GetFontOffsetForIndex(data, index);
+	int asc, desc, gap;
+
+	if (off < 0 || !stbtt_InitFont(&info, data, off) ||
+	    !stbtt_FindGlyphIndex(&info, (int)c))
+		return 0;
+	stbtt_GetFontVMetrics(&info, &asc, &desc, &gap);
+	*em_factor = 1.0f;
+	if (asc > desc)
+		*em_factor = (float)(asc - desc) *
+			     stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
+	return 1;
+}
+
+int xi_font_face(const uint8_t *data, const char *name)
+{
+	const int postscript_name = 6;
+	int want = (int)strlen(name);
+
+	for (int i = 0; i < stbtt_GetNumberOfFonts(data); ++i) {
+		stbtt_fontinfo info;
+		const char *s;
+		int n = 0, k = 0;
+
+		if (!stbtt_InitFont(&info, data,
+				    stbtt_GetFontOffsetForIndex(data, i)))
+			continue;
+		s = stbtt_GetFontNameString(&info, &n,
+					    STBTT_PLATFORM_ID_MICROSOFT,
+					    STBTT_MS_EID_UNICODE_BMP,
+					    STBTT_MS_LANG_ENGLISH,
+					    postscript_name);
+		if (!s || n != want * 2)
+			continue;
+		while (k < want && !s[k * 2] && s[k * 2 + 1] == name[k])
+			++k;
+		if (k == want)
+			return i;
+	}
+	return -1;
+}
+
 static Face *cjk_face(int c)
 {
 	static Face faces[16];
@@ -196,9 +243,7 @@ static Face *cjk_face(int c)
 		Face *f = &faces[i];
 
 		if (i == nfaces) {
-			int off = data ? stbtt_GetFontOffsetForIndex(data,
-								     index) :
-					 -1;
+			int off = stbtt_GetFontOffsetForIndex(data, index);
 
 			f->ok = off >= 0 && stbtt_InitFont(&f->info, data, off);
 			++nfaces;
