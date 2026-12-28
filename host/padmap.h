@@ -7,8 +7,10 @@
  * again at the next start (padmap_init).
  *
  * The controller is the first connected one that is not the touch
- * controls' pad (host/touch.c). Call from the game thread, which pumps
- * SDL's events.
+ * controls' pad (host/touch.c). With none, padmap_listen(PADMAP_BUTTONS)
+ * records from the touch controls, which are never mapped.
+ *
+ * Call from the game thread, which pumps SDL's events.
  */
 #pragma once
 

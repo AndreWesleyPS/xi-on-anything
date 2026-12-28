@@ -217,7 +217,10 @@ in its place. It is also in the Advanced list.
 
 - Each row is a function, set to a button (None, A, B, X, Y, LB, RB, LT, RT, L Stick, R Stick,
   Start, Back, the D-pad).
-- A button given to one function is taken from the function that had it, which is left with none.
+- A button given to one function is swapped with the function that had it.
+- Confirm, Cancel, Main Menu and the menu directions always keep a button (`host/pad_buttons.h`).
+  iOS and Android give a missing one its default back at the start.
+- Reset Buttons puts every button back to its default.
 - A change is written at once and the game reads the map again (window message `0x800b`), so it
   applies without a restart.
 - Button names are an Xbox pad's. SDL lays every pad out as one (A is the bottom face button).
@@ -231,7 +234,10 @@ in its place. It is also in the Advanced list.
 Select (a click, Enter, or the pad's confirm) on a row to make it listen. Its box says what to do,
 and the next button pressed on the controller (a trigger too) is that function's. Escape cancels;
 Backspace or Delete clears the row to None. The game ignores the controller while a row listens.
-Left and right still step through the list.
+Left and right still step through the list, and the buttons passed on the way stay where they were.
+
+With no controller on iOS and Android, a button row listens to the touch controls instead. Sticks rows
+need a controller.
 
 Sticks is not the game's map but the controller's own: which of its axes each stick axis is
 (`host/padmap.c`). It is for a controller SDL reads wrong (a handheld's built-in sticks).

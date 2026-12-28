@@ -228,6 +228,7 @@ int padmap_mapping(char *out, int n)
 static char g_path[1100];
 static SDL_Joystick *g_js;
 static SDL_JoystickID g_id;
+static int g_touch; /* it is the touch controls' pad */
 static char g_name[128], g_guid[40];
 /* other fields (guide, misc1, platform...) */
 static char g_extra[MAX_EXTRA][48];
@@ -362,7 +363,7 @@ static void take(int c)
 
 void padmap_set(int c, int choice)
 {
-	if (c < 0 || c >= PADMAP_NCTL || !g_js)
+	if (c < 0 || c >= PADMAP_NCTL || !g_js || g_touch)
 		return;
 	choice_value(padmap_is_axis(c), choice, g_val[c]);
 	take(c);
@@ -390,34 +391,6 @@ void padmap_init(const char *data_dir)
 
 /* ---- the controller ---- */
 
-int padmap_open(void)
-{
-	g_wanted = 1;
-	if (g_js)
-		return 1;
-	int n = 0;
-	SDL_JoystickID *ids = SDL_GetJoysticks(&n);
-	for (int i = 0; ids && i < n && !g_js; ++i) {
-		const char *name = SDL_GetJoystickNameForID(ids[i]);
-		if (!(SDL_IsJoystickVirtual(ids[i]) && name &&
-		      !strcmp(name, "Touch controls"))) /* host/touch.c's */
-			g_js = SDL_OpenJoystick(ids[i]), g_id = ids[i];
-	}
-	SDL_free(ids);
-	if (!g_js)
-		return 0;
-	SDL_GUIDToString(SDL_GetJoystickGUID(g_js), g_guid, sizeof g_guid);
-	const char *name = SDL_GetJoystickName(g_js);
-	SDL_strlcpy(g_name, name ? name : "", sizeof g_name);
-	read_mapping();
-	return 1;
-}
-
-const char *padmap_device(void)
-{
-	return g_js ? g_name : NULL;
-}
-
 /*
  * Closes the controller. Stops any recording and lets the game read its
  * pads again.
@@ -428,7 +401,59 @@ static void drop(void)
 	input_hold_pads(0);
 	if (g_js)
 		SDL_CloseJoystick(g_js);
-	g_js = NULL, g_id = 0;
+	g_js = NULL, g_id = 0, g_touch = 0;
+}
+
+/* The first controller, or with touch set the touch controls' pad. */
+static SDL_JoystickID find(int touch)
+{
+	SDL_JoystickID found = 0;
+	int n = 0;
+	SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+
+	for (int i = 0; ids && i < n && !found; ++i) {
+		const char *name = SDL_GetJoystickNameForID(ids[i]);
+		int ours = SDL_IsJoystickVirtual(ids[i]) && name &&
+			   !strcmp(name, "Touch controls");
+
+		if (ours == touch)
+			found = ids[i];
+	}
+	SDL_free(ids);
+	return found;
+}
+
+int padmap_open(void)
+{
+	g_wanted = 1;
+	if (g_js && !g_touch)
+		return 1;
+	SDL_JoystickID id = find(0);
+	SDL_Joystick *js = id ? SDL_OpenJoystick(id) : NULL;
+
+	if (!js) {
+		if (g_js)
+			return 0;
+		g_id = find(1);
+		g_js = g_id ? SDL_OpenJoystick(g_id) : NULL;
+		g_touch = g_js != NULL;
+		memset(g_val, 0, sizeof(g_val));
+		return 0;
+	}
+	if (g_js)
+		drop();
+	g_js = js;
+	g_id = id;
+	SDL_GUIDToString(SDL_GetJoystickGUID(g_js), g_guid, sizeof g_guid);
+	const char *name = SDL_GetJoystickName(g_js);
+	SDL_strlcpy(g_name, name ? name : "", sizeof g_name);
+	read_mapping();
+	return 1;
+}
+
+const char *padmap_device(void)
+{
+	return g_js && !g_touch ? g_name : NULL;
 }
 
 void padmap_close(void)
@@ -491,7 +516,8 @@ void padmap_listen(int c)
 {
 	if (c < 0 && g_listen >= 0) /* stop recording */
 		g_listen = -1, input_hold_pads(0);
-	if (c < 0 || (c >= PADMAP_NCTL && c != PADMAP_BUTTONS) || !g_js)
+	if (c < 0 || (c >= PADMAP_NCTL && c != PADMAP_BUTTONS) || !g_js ||
+	    (g_touch && c != PADMAP_BUTTONS))
 		return;
 	SDL_UpdateJoysticks();
 	g_releasing = 0, g_pad_got = -1;
@@ -626,15 +652,14 @@ int padmap_poll(void)
 		fprintf(stderr, "[padmap] %s disconnected\n", g_name);
 		drop();
 	}
-	if (!g_js) {
-		if (g_wanted && SDL_GetTicks() >= g_retry_at) {
-			g_retry_at = SDL_GetTicks() + 1000;
-			if (padmap_open())
-				fprintf(stderr, "[padmap] %s connected\n",
-					g_name);
-		}
-		return 0;
+	if ((!g_js || (g_touch && g_listen < 0 && !g_releasing)) && g_wanted &&
+	    SDL_GetTicks() >= g_retry_at) {
+		g_retry_at = SDL_GetTicks() + 1000;
+		if (padmap_open())
+			fprintf(stderr, "[padmap] %s connected\n", g_name);
 	}
+	if (!g_js)
+		return 0;
 	if (g_listen < 0 && !g_releasing)
 		return 0;
 	SDL_UpdateJoysticks();

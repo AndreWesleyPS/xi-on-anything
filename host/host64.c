@@ -143,6 +143,7 @@
 #include "pol_req.h"
 #include "prefpath.h"
 #include "modern.h"
+#include "pad_buttons.h"
 #include "ui/vicons.h"
 #include "cexi.h"
 #include "discord.h"
@@ -1853,6 +1854,30 @@ static void soft_keyboard_off(void)
 		reg_set_string(KEY, "padsin000", out);
 }
 
+/*
+ * A map saved without the buttons the menus need locks a player with only the
+ * touch controls out of Config, so it gets them back.
+ */
+static void pad_buttons_mend(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+	char s[256];
+	int v[PAD_FUNCS], n;
+
+	if (!reg_get_string(KEY, "padsin000", s, sizeof(s)))
+		return;
+	pad_map_read(v, s);
+	n = pad_map_repair(v);
+	if (!n)
+		return;
+	pad_map_write(v, s, sizeof(s));
+	reg_set_string(KEY, "padsin000", s);
+	reg_flush();
+	rt_log("[recomp] gamepad: %d menu buttons had none, set to the default\n",
+	       n);
+}
+
 /* A tap while the player types in the chat line hides or shows the keyboard */
 static SDL_AtomicInt g_chat_taps;
 
@@ -3226,6 +3251,7 @@ int main(int argc, char **argv)
 	display_fit_start(
 		g_signin_window,
 		data_dir); /* the game's size from the screen, whatever the file says (its UI Scale the player's) */
+	pad_buttons_mend();
 	soft_keyboard_off();
 #elif defined(__SWITCH__)
 #if defined(HEAP_SITES)
