@@ -201,6 +201,9 @@
 #include "gxchars.h"
 #include "gxchars_core.h"
 #include "gxworld.h"
+#ifdef GEKKO
+#include "page_fetch.h"
+#endif
 #include "gxzone.h"
 #include "host_wii.h"
 #include "memsites.h"
@@ -3435,6 +3438,9 @@ int main(int argc, char **argv)
 	envfast_setup();
 #ifdef FFXI_WII
 	gxzone_setup();
+#ifdef GEKKO
+	xi_page_fetch_start();
+#endif
 	{
 		/* rt_lookup_any keeps the thunks' targets. */
 		const char *ln = getenv("FFXI_LOOKUP_NEG");

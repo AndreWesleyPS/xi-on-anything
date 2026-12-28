@@ -175,6 +175,42 @@ uint32_t *gxzone_words(const void *owner, uint32_t *n)
 	return g_words;
 }
 
+static int (*g_fetch)(uint32_t ea, uint32_t size, uint32_t frame);
+static int g_may_wait, g_waits;
+
+void gxzone_fetch_hook(int (*fetch)(uint32_t ea, uint32_t size, uint32_t frame))
+{
+	g_fetch = fetch;
+}
+
+void gxzone_may_wait(int on)
+{
+	g_may_wait = on;
+	g_waits = 0;
+}
+
+int gxzone_waits(void)
+{
+	return g_waits;
+}
+
+int gxzone_list_waits(const void *owner)
+{
+	const struct GxzEntry *e = (const struct GxzEntry *)owner;
+
+	/* read this frame, or a list outside is about to be used again */
+	if (!g_fetch || e->list || e->built_frame == g_frame ||
+	    (e->outside && g_frame - e->outside < 60))
+		return 0;
+	return g_fetch(e->mem + e->first * GXZ_STRIDE, e->n * GXZ_STRIDE,
+		       g_frame);
+}
+
+void gxzone_drawn_outside(const void *owner)
+{
+	((struct GxzEntry *)(uintptr_t)owner)->outside = g_frame;
+}
+
 static void never(void *owner)
 {
 	((struct GxzEntry *)owner)->nolist = 1;
@@ -259,6 +295,15 @@ static const struct GfxNative *lookup(uint32_t vb, uint32_t mem, uint32_t size,
 	if (g_paused)
 		return ++g_n.paused, (const struct GfxNative *)NULL;
 	int why = 0;
+	const uint32_t verts = gxz_vertices(prim, count);
+
+	if (g_may_wait && g_fetch && verts && verts <= GXZ_MAX_VERTS &&
+	    ((uint64_t)first + verts) * GXZ_STRIDE <= size &&
+	    !gxz_peek(&g_cache, vb, mem, first, prim, count) &&
+	    g_fetch(mem + first * GXZ_STRIDE, verts * GXZ_STRIDE, g_frame)) {
+		g_waits = 1;
+		return ++g_n.left[GXZ_WAIT], (const struct GfxNative *)NULL;
+	}
 	struct GxzEntry *e = gxz_get(&g_cache, vb, mem, size, first, prim,
 				     count, g_frame, &why);
 	if (!e)

@@ -57,6 +57,7 @@ struct GxzEntry {
 	/* the bytes the back end keeps at list (struct GfxNative.held) */
 	uint32_t held;
 	uint32_t last_frame;
+	uint32_t outside; /* last drawn from a list kept elsewhere, 0 never */
 	/*
 	 * the frame it was built (its scan paid that frame's budget for its
 	 * first recording too)

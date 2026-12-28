@@ -44,6 +44,7 @@
 #include "net_stream.h"
 #include "pads_wii.h"
 #include "plat.h"
+#include "page_fetch.h"
 #include "play_profile.h"
 #include "region_map.h"
 #include "tls_wii.h"
@@ -430,8 +431,17 @@ static size_t beat_clean(char *out, size_t cap, const struct XiMmuStats *m,
 						"";
 	size_t n = 0;
 
+	if (m->zip_units)
+		PUT("; packed: %u pages in %u of %u KB, %u KB on the card too, %u in, %u back, %u faults wrote for room",
+		    (unsigned int)m->zip_pages,
+		    (unsigned int)((m->zip_units - m->zip_free) / 4u),
+		    (unsigned int)(m->zip_units / 4u),
+		    (unsigned int)(m->zip_saved / 4u),
+		    (unsigned int)(m->zip_put - was->zip_put),
+		    (unsigned int)(m->zip_got - was->zip_got),
+		    (unsigned int)(m->zip_waits - was->zip_waits));
 	if (!m->clean_n && m->clean_batches == was->clean_batches)
-		return 0;
+		return n;
 	PUT("; clean (%u ahead%s): %u pages cleaned in %u batches, %u write calls %u KB %.0f ms, locked %.1f ms; wasted %u changed again, %u lost, %u not written; gave way %u times, frozen %u, longest call %u ms; reclaims that still waited on a write %u of %u",
 	    (unsigned int)m->clean_n, dead,
 	    (unsigned int)(m->clean_cleaned - was->clean_cleaned),
@@ -601,6 +611,20 @@ static size_t beat_loader(char *out, size_t cap)
 		    (s.held_us - was.held_us) / 1e3,
 		    (s.free_us - was.free_us) / 1e3, s.share ? "on" : "off");
 	was = s;
+	return n;
+}
+
+/* The walls read back ahead of the game (page_fetch.h). */
+static size_t beat_fetch(char *out, size_t cap)
+{
+	uint32_t waits, reads, full;
+	size_t n = 0;
+
+	xi_page_fetch_stats(&waits, &reads, &full);
+	if (waits || reads)
+		PUT("; walls: %u waits, %u reads ahead, %u asks refused",
+		    (unsigned int)waits, (unsigned int)reads,
+		    (unsigned int)full);
 	return n;
 }
 
@@ -851,6 +875,7 @@ static void beat_detail(char *out, size_t cap, const struct XiMmuStats *m)
 	n += n < cap ? beat_card(out + n, cap - n) : 0;
 	n += n < cap ? beat_files(out + n, cap - n) : 0;
 	n += n < cap ? beat_loader(out + n, cap - n) : 0;
+	n += n < cap ? beat_fetch(out + n, cap - n) : 0;
 	n += n < cap ? beat_sleeps(out + n, cap - n) : 0;
 	n += n < cap ? beat_gheap(out + n, cap - n) : 0;
 	n += n < cap ? beat_code(out + n, cap - n) : 0;

@@ -582,6 +582,10 @@ void rt_log(const char *fmt, ...)
 int main(int argc, char **argv)
 {
 	xi_wii_start(argc, argv, "plat-test");
+	/* the pager's switches, as the game takes them */
+	for (int i = 0; i < xi_wii_argc(); ++i)
+		if (!strncmp(xi_wii_argv()[i], "FFXI_", 5))
+			putenv(xi_wii_argv()[i]);
 	/* A small pool so the memory checks page: frames=<MB>, default 16. */
 	setenv("FFXI_WII_FRAMES_MB",
 	       xi_wii_arg("frames") ? xi_wii_arg("frames") : "16", 1);

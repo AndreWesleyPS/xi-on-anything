@@ -333,6 +333,7 @@ static struct {
 		 * the town's own light: pieces drawn from kept colours; lit,
 		 * their vertices and time; no room in the block; refused
 		 */
+		uint64_t waits; /* pieces left out: vertices swapped out */
 		uint64_t own_draws, own_lit, own_verts, own_ns, own_full,
 			own_refused;
 		uint32_t own_worst;
@@ -1362,6 +1363,7 @@ static int zg_instance(uint32_t mgr, uint32_t inst, uint32_t model,
 			 */
 			HC_BEGIN(WL_HC_ZGXZONE);
 			const struct GfxNative *x = NULL;
+			int waits = 0;
 			if (vb) {
 				if (__builtin_expect(
 					    g_zg.market &&
@@ -1378,13 +1380,23 @@ static int zg_instance(uint32_t mgr, uint32_t inst, uint32_t model,
 				    (x = d3d8_zgx_zone_of(p->owner)) != NULL)
 					g_zg.n.zone_plan++;
 				else {
+					gxzone_may_wait(1);
 					x = d3d8_zgx_zone(vb, prim, count);
+					waits = !x && gxzone_waits();
+					gxzone_may_wait(0);
 					p->owner = x ? x->owner : NULL,
 					p->zgen = gxzone_gen();
 					g_zg.n.zone_look++;
 				}
 			}
 			HC_END(WL_HC_ZGXZONE);
+			if (__builtin_expect(waits, 0)) {
+				/* its box is not known, nor the model's */
+				mbox_ok = 0;
+				g_zg.n.waits++;
+				HC_HIT_END(WL_HC_KIND_ZGX);
+				continue;
+			}
 			HC_BEGIN(WL_HC_ZGXBOX);
 			if (inside && gxzone_gen() != zgen)
 				/*
@@ -1437,6 +1449,11 @@ static int zg_instance(uint32_t mgr, uint32_t inst, uint32_t model,
 				ZG_FALL(ZF_BUFFER, WL_HC_ZGXBOX);
 			}
 			HC_END(WL_HC_ZGXBOX);
+			if (x && gxzone_list_waits(x->owner)) {
+				g_zg.n.waits++;
+				HC_HIT_END(WL_HC_KIND_ZGX);
+				continue;
+			}
 			/*
 			 * (the oracle: one plan's entry in N against the
 			 * lookup's)
@@ -1940,6 +1957,7 @@ relight:;
 				/* (the next lit draw sends its light whole) */
 				g_zg.held_set = NULL;
 				g_zg.n.own_draws++;
+				gxzone_drawn_outside(x->owner);
 			}
 			if (glit) {
 				if (g_zg.held_set != set ||
@@ -2814,7 +2832,7 @@ static void zg_own_setup(void)
 	static void *mem;
 	static uint32_t bytes;
 #if defined(FFXI_WII)
-	const int kb = env_int("FFXI_GX_ZONEGX_OWN_KB", 768);
+	const int kb = env_int("FFXI_GX_ZONEGX_OWN_KB", 1280);
 #else
 	const int kb = env_int("FFXI_GX_ZONEGX_OWN_KB", 0);
 #endif
@@ -2822,7 +2840,7 @@ static void zg_own_setup(void)
 	if (kb <= 0)
 		return;
 	if (!store) {
-		bytes = (uint32_t)(kb > 1024 ? 1024 : kb) << 10;
+		bytes = (uint32_t)(kb > 1536 ? 1536 : kb) << 10;
 		if (zgx_room_ok(bytes + (uint32_t)sizeof(*store)))
 			store = calloc(1, sizeof(*store));
 		if (store)
@@ -2906,7 +2924,6 @@ static void zg_setup(void)
 				       (ordered_mem ? bytes : 0)) >>
 				      10));
 	d3d8_zgx_arm();
-	d3d8_zgx_room_hook(zgx_room_ok);
 	rt_log("[zonegx] the zone natively into GX: %s%s (FFXI_GX_ZONEGX=%d, FFXI_GX_ZONEGX_DRY=%d); round 3's cuts %#x (FFXI_GX_ZONEGX_CUTS: 1 the plan's binds, 2 the normal matrix alone, 4 the classes kept, 8 the key by words, 16 the call's shape kept)\n",
 	       g_zg.on ? "on" : "off",
 	       g_zg.on == 2 ?
@@ -2925,7 +2942,6 @@ int gxworld_zonegx_set(int on)
 		if (!g_zg.recipes)
 			return -1;
 		d3d8_zgx_arm();
-		d3d8_zgx_room_hook(zgx_room_ok);
 	}
 	/*
 	 * (from the next frame: decided at its zone's start; 2 the Wii's way)
@@ -3050,6 +3066,9 @@ static void zg_frame_log(uint64_t now)
 		rt_log("[zonegx] market lights: a frame %.1f point strips, %.1f bright strips, %.1f refs\n",
 		       g_zg.n.market_point / f, g_zg.n.market_bright / f,
 		       g_zg.n.market_refs / f);
+	if (g_zg.n.waits)
+		rt_log("[zonegx] %.2f pieces a frame left out, their vertices swapped out\n",
+		       g_zg.n.waits / f);
 	uint32_t own_other = 0, own_other_lit = 0;
 
 	if (g_zg.own)
@@ -3074,27 +3093,27 @@ static void zg_frame_log(uint64_t now)
 	 * gxroom's and the margin) and given back
 	 */
 	{
-		uint32_t rch = 0, np = 0;
-		uint64_t rref = 0, pref = 0;
+		uint32_t rch = 0, np = 0, pnew = 0;
+		uint64_t rref = 0;
 		const uint32_t rb = gxn_cache_bytes(g_zg.recipes, &rch, &rref),
-			       pb = d3d8_zgx_pass_bytes(&np, &pref);
+			       pb = d3d8_zgx_pass_bytes(&np, &pnew);
 		const struct ZgxPlans *pl = &g_zg.plans;
 		const uint32_t zt = g_zt ? (uint32_t)sizeof(*g_zt) : 0u,
 			       held = rb + pl->held + pb + zt;
 		const uint32_t un = gxroom_unclaimed_kb();
-		rt_log("[zonegx] memory: %u KB of the heap (recipes %u KB: %u kept, %u chunks of %u; plans %u KB: %u models, %u submeshes, most %u KB of %u; passes %u KB: %u; the oracle's %u KB); refused for room since the last line: instances %llu, draws %llu; since the start: plans by room %llu, cap %llu, heap %llu, recipe chunks %llu, passes %llu; frames under zonegx's floor %llu, plans given back %llu (%llu KB since the start; blocks reused in place %llu, recycled %llu, evicted %llu); zone-ins %llu since the last line, their plans given back %llu (%llu KB since the start); MEM2 %u KB unclaimed, zonegx's floor %u KB (gxroom's %u)\n",
+		rt_log("[zonegx] memory: %u KB of the heap (recipes %u KB: %u kept, %u chunks of %u; plans %u KB: %u models, %u submeshes, most %u KB of %u; passes %u KB: %u, %u new since the last line; the oracle's %u KB); refused for room since the last line: instances %llu, draws %llu; since the start: plans by room %llu, cap %llu, heap %llu, recipe chunks %llu; frames under zonegx's floor %llu, plans given back %llu (%llu KB since the start; blocks reused in place %llu, recycled %llu, evicted %llu); zone-ins %llu since the last line, their plans given back %llu (%llu KB since the start); MEM2 %u KB unclaimed, zonegx's floor %u KB (gxroom's %u)\n",
 		       (held + 1023u) >> 10, (rb + 1023u) >> 10,
 		       gxn_cache_count(g_zg.recipes), rch,
 		       (unsigned int)ZGX_RECIPE_CHUNK, (pl->held + 1023u) >> 10,
 		       pl->live, pl->subs, (pl->most + 1023u) >> 10,
-		       pl->cap >> 10, (pb + 1023u) >> 10, np,
+		       pl->cap >> 10, (pb + 1023u) >> 10, np, pnew,
 		       (zt + 1023u) >> 10,
 		       (unsigned long long)g_zg.n.plan_refused,
 		       (unsigned long long)g_zg.n.rec_refused,
 		       (unsigned long long)pl->refused[ZGXR_ROOM],
 		       (unsigned long long)pl->refused[ZGXR_CAP],
 		       (unsigned long long)pl->refused[ZGXR_HEAP],
-		       (unsigned long long)rref, (unsigned long long)pref,
+		       (unsigned long long)rref,
 		       (unsigned long long)g_zg.n.low_frames,
 		       (unsigned long long)g_zg.n.given,
 		       (unsigned long long)(pl->given_bytes >> 10),

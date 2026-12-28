@@ -1,4 +1,7 @@
+#include <stdio.h>
+
 #include "zone_time.h"
+#include "mmu_wii.h"
 #include "gthread.h"
 #include "runtime.h"
 
@@ -16,6 +19,35 @@ int xi_zone_visible(void)
 	return __atomic_load_n(&visible_zone, __ATOMIC_RELAXED);
 }
 
+#define HITCH_NS 120000000u
+#define HITCH_LINES 600u
+
+/*
+ * [hitch] a long frame and what the game's thread waited for in it. The code
+ * addresses are for tools/wii_play_profile.py's --hitches.
+ */
+static void hitch_log(uint64_t frame_ns)
+{
+	static const char *const names[] = XI_REG_NAMES;
+	static struct XiMmuWaits w;
+	static uint32_t lines;
+	char s[400];
+	int n = 0;
+
+	xi_mmu_waits(&w);
+	if (frame_ns < HITCH_NS || lines >= HITCH_LINES)
+		return;
+	++lines;
+	for (uint32_t i = 0; i < w.kinds && i < 6u; ++i)
+		n += snprintf(s + n, sizeof(s) - (size_t)n,
+			      " %08x<%08x %s %u %u;", w.by[i].pc, w.by[i].lr,
+			      names[w.by[i].region], w.by[i].n,
+			      w.by[i].us / 1000u);
+	rt_log("[hitch] zone=%d %u ms: %u waits %u ms, for others %u, writes %u;%s\n",
+	       zone, (uint32_t)(frame_ns / 1000000u), w.n, w.us / 1000u,
+	       w.lock_us / 1000u, w.write_us / 1000u, n ? s : "");
+}
+
 void xi_zone_sample(uint64_t now_ns, uint64_t char_draws)
 {
 	uint64_t delta, elapsed;
@@ -26,10 +58,12 @@ void xi_zone_sample(uint64_t now_ns, uint64_t char_draws)
 	if (!first_ns) {
 		first_ns = last_ns = now_ns;
 		first_draws = char_draws;
+		hitch_log(0); /* the load's waits are not a frame's */
 		return;
 	}
 	delta = now_ns - last_ns;
 	last_ns = now_ns;
+	hitch_log(delta);
 	frames++;
 	if (delta > worst_ns)
 		worst_ns = delta;

@@ -33,7 +33,7 @@
  * which goes straight to the card and never syncs.
  *
  * Environment switches:
- *   FFXI_WII_AHEAD      pages read from a faulting one on (default 16)
+ *   FFXI_WII_AHEAD      pages read from a faulting one on (default 8)
  *   FFXI_WII_AHEADGAP   unwanted slots read through in one run (default 8)
  *   FFXI_WII_AHEADOLD=1 read the whole window, not only pages that are out
  *   FFXI_WII_SWAPBATCH  frames one reclaim takes back with xiwl (default 32)
@@ -112,8 +112,15 @@ extern char xi_heap1_start[] __attribute__((weak));
 int xi_mmu_commit(uint32_t ea, uint32_t size);
 void xi_mmu_decommit(uint32_t ea, uint32_t size);
 int xi_mmu_committed(uint32_t ea);
-/* Whether ea's page has a frame now: touching it costs no card read. */
+/* Whether touching ea's page needs no card read: framed, or packed. */
 int xi_mmu_resident(uint32_t ea);
+
+/*
+ * Reads ea's page back if it is out, for a thread that works ahead of the
+ * game's (page_fetch.c). 1 when it read, 0 when there was nothing to do: a page
+ * in memory, never written, freed or no longer committed.
+ */
+int xi_mmu_fetch(uint32_t ea);
 
 /*
  * The guest heap freed a block (host/host64.c heap_free hooks). [start, end)
@@ -261,6 +268,12 @@ struct XiMmuStats {
 		clean_dirtied, clean_lost, clean_failed;
 	uint32_t clean_yields, clean_frozen, clean_dead, clean_cmd_max_ms;
 	uint32_t reclaim_waited, reclaim_clean;
+	/*
+	 * Packed pages (zip_pool.h): put in, brought back, and the faults that
+	 * wrote old ones to the card for room. Then what the store holds.
+	 */
+	uint32_t zip_put, zip_got, zip_waits;
+	uint32_t zip_pages, zip_units, zip_free, zip_saved;
 	uint64_t clean_ns, clean_lock_ns;
 	/*
 	 * File-backed pages: spans mapped (and refused) and their pages,
@@ -377,6 +390,21 @@ struct XiMmuFault {
 };
 void xi_mmu_fault_ring(int on);
 uint32_t xi_mmu_faults(struct XiMmuFault *out, uint32_t max, uint32_t *lost);
+
+/*
+ * What the game's own thread waited for since the last call: its slow faults,
+ * by the code that made them and its caller (lr, which may be stale in code
+ * that calls others), the longest first. Their time is split into waiting for
+ * another fault, writing a page out to make room, and the rest, reads.
+ */
+#define XI_MMU_WAITS 48u
+struct XiMmuWaits {
+	uint32_t n, us, lock_us, write_us, kinds;
+	struct XiMmuWait {
+		uint32_t pc, lr, region, n, us;
+	} by[XI_MMU_WAITS];
+};
+void xi_mmu_waits(struct XiMmuWaits *out);
 
 /*
  * Checks the whole page table against the pager's tables, with interrupts off

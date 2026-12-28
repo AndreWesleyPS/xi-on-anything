@@ -949,6 +949,11 @@ static void stress_decommit(struct Worker *w)
 		for (uint32_t i = 0; i < CHUNK; ++i) {
 			if (!freed || mode == XI_MMU_DISCARD_ON)
 				*gen_of(p0 + i) |= GEN_ZERO;
+			/* a freed block's first page may keep its bytes */
+			if (freed && !i) {
+				fill_page(p0, TAG_D);
+				continue;
+			}
 			verify_page(p0 + i, *gen_of(p0 + i), w->name);
 			if (rnd(w) & 1u)
 				fill_page(p0 + i, TAG_D);

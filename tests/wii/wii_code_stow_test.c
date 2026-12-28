@@ -186,7 +186,7 @@ static void test_refused(void)
 	CHECK(code_stow(&s, &slots, g_blob, CODE_PAGE, g_stage, 4096) != NULL);
 	swap_slot_use(&slots, 3);
 	CHECK(code_stow(&s, &slots, g_blob, CODE_PAGE, g_stage, STAGE) != NULL);
-	swap_slots_init(&slots, 8, g_live, g_bits);
+	swap_slots_init(&slots, 40 / SWAP_GROUP, g_live, g_bits);
 	CHECK(code_stow(&s, &slots, g_blob, sizeof(g_blob), g_stage, STAGE) !=
 	      NULL);
 	CHECK(!g_calls);

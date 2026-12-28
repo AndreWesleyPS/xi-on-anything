@@ -32,12 +32,17 @@
 #include <tuxedo/ppc/exception.h>
 #include <unistd.h>
 
+#include "card_sim.h"
 #include "clean_ahead.h"
 #include "exit_wii.h"
 #include "page_discard.h"
 #include "reuse_dist.h"
 #include "code_stow.h"
 #include "swap_slots.h"
+#include "zip_page.h"
+#define ZIP_LOCK() IRQ_Disable()
+#define ZIP_UNLOCK(level) IRQ_Restore(level)
+#include "zip_pool.h"
 #if defined(XI_WII_XIWL)
 #include "wl/platform/platform.h"
 #endif
@@ -55,7 +60,7 @@
 /* default pages per swap write; g_batch can raise it to BATCH_MAX */
 #define BATCH 16u
 #define BATCH_MAX 64u
-/* a kept swap file group: 32 KB, one page of libdvm's cache */
+/* a kept swap file group: 64 KB, two pages of libdvm's cache */
 #define GROUP_BYTES (SWAP_GROUP * XI_MMU_PAGE)
 /*
  * Unused tail of the kept file. With FFXI_WII_SWAPREAD=card, xiwl reads the
@@ -63,6 +68,13 @@
  */
 #define KEPT_PAD (1u << 20)
 #define AHEAD_MAX 64u
+/*
+ * Default pages from a faulting one on. With 16, seven pages in ten read ahead
+ * were dropped unused, and each had cost a frame and 0.3 ms.
+ */
+#define AHEAD 8u
+/* a read window's ends: 32 KB, one page of libdvm's cache */
+#define READ_UNIT 8u
 /* most slots in one fault's read window */
 #define WINDOW_MAX ((AHEAD_MAX / SWAP_GROUP + 2u) * SWAP_GROUP)
 #define PLAN_RUNS 16u
@@ -164,6 +176,15 @@ static uint32_t *g_slot; /* [page] slot + 1, or 0 */
 static uint32_t *g_slot_page;
 static uint32_t *g_slot_free; /* freed slots, a stack */
 static uint32_t g_nslot_free, g_slot_top, g_slot_cap;
+/*
+ * FFXI_WII_ZIP_MB: MB of the frames' memory for packed pages (zip_pool.h), 0
+ * none. A page in it has F_SWAP. Its slot is set when it is on the card too.
+ */
+static struct ZipPool g_zip;
+static int g_zip_on;
+/* a page packed on its way in, and on its way out */
+static uint8_t g_zip_in[XI_MMU_PAGE], g_zip_out[XI_MMU_PAGE];
+
 /* staging buffer for swap I/O; host memory, never a guest EA */
 static uint8_t *g_stage;
 static int g_swap_mode; /* 0 none, 1 the old file, 2 the kept one */
@@ -175,7 +196,7 @@ static uint32_t g_stage_bytes;
 /* MEM2 KB the frames must leave the host (xi_mmu_keep) */
 static uint32_t g_keep_kb;
 /* FFXI_WII_AHEAD: pages read from a faulting one on */
-static uint32_t g_ahead = BATCH;
+static uint32_t g_ahead = AHEAD;
 /* FFXI_WII_SWAPCHECK: [slot] hash of its bytes when written */
 static uint32_t *g_slot_hash;
 static int g_zeroskip = 1, g_panic_old;
@@ -202,6 +223,11 @@ static struct WlPlatformFile *g_swap_fixed;
  */
 static int g_ahead_old;
 static uint32_t g_ahead_gap = AHEAD_GAP;
+/*
+ * FFXI_WII_SWAPLAG=<us>: each swap read takes that much longer. An emulator's
+ * card answers at once, the console's in 4 to 5 ms.
+ */
+static uint32_t g_swap_lag;
 static uint32_t g_batch = BATCH;
 /*
  * FFXI_WII_REUSE=1 (reuse_dist.h). The list is guarded by the slow path's
@@ -227,13 +253,13 @@ static struct XiRegionMap g_regmap = {
 	NULL
 };
 /* the write-behind cleaner (clean_ahead.h) */
-/* pages per pass at most: the bounce buffer, 4 groups */
+/* pages per pass at most: the bounce buffer, 2 groups */
 #define CLEAN_STAGE_PAGES 32u
-/* pages per write call (64 KB, about 5 ms): the most a fault's read waits */
-#define CLEAN_CMD_PAGES 16u
+/* pages per write call (128 KB, about 10 ms): the most a fault's read waits */
+#define CLEAN_CMD_PAGES 32u
 #define CLEAN_IDLE_US 8000u /* sleep when there is nothing to do */
 /* a write call this slow means the card hung: the cleaner stops for the run */
-#define CLEAN_HANG_MS 1500u
+#define CLEAN_HANG_MS 5000u
 /* a pass drops the rest of its writes after waiting this long for faults */
 #define CLEAN_DEFER_MS 150u
 /* LWP priority: below the game's threads (64 and up), above the beat's 40 */
@@ -816,6 +842,55 @@ static void slot_set(uint32_t page, uint32_t slot)
 	g_slot_page[slot] = page + 1u;
 }
 
+static int zip_has(uint32_t page)
+{
+	return g_zip_on && zip_find(&g_zip, page) != ZIP_NONE;
+}
+
+/* The page's bytes are not wanted any more. Slow path's lock held. */
+static void zip_forget(uint32_t page)
+{
+	uint32_t i = g_zip_on ? zip_find(&g_zip, page) : ZIP_NONE;
+
+	if (i != ZIP_NONE)
+		zip_drop(&g_zip, i);
+}
+
+/* Entry i's page into to. One that would not pack is there as it is. */
+static void zip_read(uint32_t i, uint8_t *to)
+{
+	if (g_zip.e[i].bytes == XI_MMU_PAGE) {
+		zip_get(&g_zip, i, to);
+		return;
+	}
+	if (!zip_unpack(g_zip_out, zip_get(&g_zip, i, g_zip_out), to))
+		panicf("a packed page is damaged: page %08x, %u bytes",
+		       (unsigned int)(g_zip.e[i].page * XI_MMU_PAGE),
+		       (unsigned int)g_zip.e[i].bytes);
+}
+
+/*
+ * The oldest pages that are not on the card, up to max of the first `look`,
+ * in page order: their entries.
+ */
+static uint32_t zip_oldest(uint32_t *out, uint32_t max, uint32_t look)
+{
+	uint32_t n = 0;
+
+	for (uint32_t i = g_zip.oldest; i != ZIP_NONE && n < max && look;
+	     i = g_zip.e[i].newer, --look) {
+		uint32_t j;
+
+		if (g_zip.e[i].saved != ZIP_CHANGED)
+			continue;
+		for (j = n++; j && g_zip.e[out[j - 1u]].page > g_zip.e[i].page;
+		     --j)
+			out[j] = out[j - 1u];
+		out[j] = i;
+	}
+	return n;
+}
+
 static int swap_write(uint32_t slot, const void *p, uint32_t pages)
 {
 	xi_wii_sd_pager(1);
@@ -832,6 +907,7 @@ static int swap_write(uint32_t slot, const void *p, uint32_t pages)
  */
 static int kept_io_raw(int out, uint32_t offset, uint8_t *buf, uint32_t bytes)
 {
+	card_sim(out, offset, bytes);
 #if defined(XI_WII_XIWL)
 	if (g_swap_fixed) {
 		WlResult r = out ? wl_platform_fs_write_at(g_swap_fixed, offset,
@@ -920,6 +996,8 @@ static void file_reap(void)
 struct Victim {
 	uint32_t page, frame;
 	int dirty, zero;
+	int stays; /* written with the others, and kept in its frame */
+	int zipped; /* in the store of packed pages */
 };
 
 /*
@@ -930,7 +1008,7 @@ struct Victim {
  */
 static void swap_out_kept(struct Victim *v, uint32_t n, uint32_t ndirty)
 {
-	uint32_t idx[BATCH_MAX], m = 0;
+	uint32_t idx[BATCH_MAX + SWAP_GROUP], m = 0;
 
 	for (uint32_t i = 0; i < n; ++i) {
 		if (!v[i].dirty)
@@ -968,14 +1046,10 @@ static void swap_out_kept(struct Victim *v, uint32_t n, uint32_t ndirty)
 		}
 		/*
 		 * Whole groups: slots past the last page get stale stage bytes
-		 * and stay free. The fixed handle writes only the pages.
+		 * and stay free.
 		 */
 		uint32_t bytes =
 			(used + SWAP_GROUP - 1u) / SWAP_GROUP * GROUP_BYTES;
-#if defined(XI_WII_XIWL)
-		if (g_swap_fixed)
-			bytes = used * XI_MMU_PAGE;
-#endif
 		if (!kept_io(1, first * XI_MMU_PAGE, g_stage, bytes))
 			panicf("a swap write failed (kept file, slot %u, %u KB)",
 			       (unsigned int)first,
@@ -1008,6 +1082,147 @@ static void swap_out_kept(struct Victim *v, uint32_t n, uint32_t ndirty)
 	}
 }
 
+/* Page leaves frame f, for reclaim. Interrupts off. */
+static void victim_take(struct Victim *v, uint32_t page, uint32_t f)
+{
+	pte_drop_all(page * XI_MMU_PAGE);
+	if (g_flags[page] & F_AHEAD) {
+		g_flags[page] &= (uint8_t)~F_AHEAD;
+		stat_inc(&g_st.prefetch_dropped);
+	}
+	g_flags[page] |= F_BUSY;
+	if (g_reuse_on)
+		g_flags[page] |= F_TAKEN;
+	g_frame_of[page] = 0;
+	g_page_of[f] = 0;
+	v->page = page;
+	v->frame = f + 1u;
+	v->dirty = (g_flags[page] & F_DIRTY) != 0;
+	v->zero = 0;
+	v->stays = v->zipped = 0;
+}
+
+static uint32_t clean_scan(uint32_t *out, uint32_t max);
+
+/* The store's oldest changed pages to the card, while a fault waits. */
+static int zip_write_oldest(void)
+{
+	uint32_t e[SWAP_GROUP], n = zip_oldest(e, SWAP_GROUP, 256u), start,
+				count, runs = 0;
+	uint64_t t0 = gettime();
+	int whole = swap_slots_take_groups(&g_slots, 1, &start, &count, 1,
+					   &runs) == 1;
+
+	for (uint32_t k = 0; k < n; ++k) {
+		uint32_t slot = whole ? start * SWAP_GROUP + k :
+					swap_slots_take_one(&g_slots);
+		uint32_t page = g_zip.e[e[k]].page;
+		uint8_t *at = g_stage + (whole ? k * XI_MMU_PAGE : 0);
+
+		if (slot == ~0u)
+			panicf("the swap file is full: %u slots in use (FFXI_WII_SWAP_MB)",
+			       (unsigned int)g_slots.used);
+		zip_read(e[k], at);
+		if (g_slot_hash)
+			g_slot_hash[slot] = page_hash(at, page);
+		if (!whole && !kept_io(1, slot * XI_MMU_PAGE, at, XI_MMU_PAGE))
+			panic("a swap write failed", page * XI_MMU_PAGE);
+		swap_slot_use(&g_slots, slot);
+		slot_set(page, slot);
+		zip_save(&g_zip, e[k]);
+		stat_inc(&g_st.written);
+	}
+	if (n && whole &&
+	    !kept_io(1, start * GROUP_BYTES, g_stage, GROUP_BYTES))
+		panic("a swap write failed", 0);
+	if (n)
+		count_write(n, whole ? GROUP_BYTES : n * XI_MMU_PAGE);
+	uint64_t ns = ns_since(t0);
+	uint32_t level = IRQ_Disable();
+
+	stat_add64(&g_st.swap_ns, ns);
+	stat_add64(&g_st.write_ns, ns);
+	g_st.zip_waits += n != 0;
+	IRQ_Restore(level);
+	return n != 0;
+}
+
+/* Room for one more page in the store: an old page on the card is dropped. */
+static int zip_make_room(void)
+{
+	for (;;) {
+		uint32_t i = g_zip.oldest;
+
+		for (uint32_t k = 0; i != ZIP_NONE && k < 256u; ++k) {
+			if (g_zip.e[i].saved == ZIP_SAVED) {
+				zip_drop(&g_zip, i);
+				return 1;
+			}
+			i = g_zip.e[i].newer;
+		}
+		/* none to write: they are all under way */
+		if (!zip_write_oldest())
+			return 0;
+	}
+}
+
+/* A victim into the store. Returns 0 when it is not wanted or does not go. */
+static int zip_store(struct Victim *v)
+{
+	const uint8_t *from = frame_ptr(v->frame);
+	uint32_t n;
+
+	if (!g_zip_on || v->zero || (!v->dirty && !g_slot[v->page]))
+		return 0;
+	n = zip_pack(from, g_zip_in, XI_MMU_PAGE - ZIP_UNIT);
+	while (!zip_room(&g_zip, n ? n : XI_MMU_PAGE))
+		if (!zip_make_room())
+			return 0;
+	zip_put(&g_zip, v->page, n ? g_zip_in : from, n ? n : XI_MMU_PAGE,
+		!v->dirty);
+	if (v->dirty && g_slot[v->page]) {
+		slot_give(g_slot[v->page] - 1u);
+		g_slot[v->page] = 0;
+	}
+	v->dirty = 0;
+	v->zipped = 1;
+	stat_inc(&g_st.zip_put);
+	return 1;
+}
+
+/*
+ * Changed pages that stay, written with ndirty victims to fill the last group.
+ * Each one's C bit goes before its bytes are copied, so a later store counts.
+ */
+static uint32_t reclaim_fill(struct Victim *v, uint32_t ndirty)
+{
+	uint32_t want = (SWAP_GROUP - ndirty % SWAP_GROUP) % SWAP_GROUP,
+		 page[SWAP_GROUP], n = 0;
+
+	if (!want || g_swap_mode != 2 || !g_hw_change)
+		return 0;
+	want = clean_scan(page, want);
+	for (uint32_t i = 0; i < want; ++i) {
+		uint32_t level = IRQ_Disable();
+		uint32_t f = g_frame_of[page[i]];
+
+		if (f && !(g_flags[page[i]] & (F_BUSY | F_CLEANING))) {
+			uint32_t *e = pte_find(page[i] * XI_MMU_PAGE);
+
+			if (e) {
+				pte_wr(&e[1], pte_rd(&e[1]) & ~PTE_C);
+				__asm__ volatile("sync" ::: "memory");
+				tlb_flush(page[i] * XI_MMU_PAGE);
+				__asm__ volatile("sync" ::: "memory");
+			}
+			g_flags[page[i]] &= (uint8_t)~F_DIRTY;
+			v[n++] = (struct Victim){ page[i], f, 1, 0, 1, 0 };
+		}
+		IRQ_Restore(level);
+	}
+	return n;
+}
+
 /*
  * Takes back up to g_batch data frames, slow path's lock held. The clock skips
  * pinned pages and pages referenced since its last pass (clearing R). Changed
@@ -1017,7 +1232,7 @@ static void swap_out_kept(struct Victim *v, uint32_t n, uint32_t ndirty)
  */
 static uint32_t reclaim(void)
 {
-	struct Victim v[BATCH_MAX];
+	struct Victim v[BATCH_MAX + SWAP_GROUP];
 	uint32_t n = 0;
 	uint32_t level = IRQ_Disable();
 
@@ -1041,21 +1256,7 @@ static uint32_t reclaim(void)
 			tlb_flush(page * XI_MMU_PAGE);
 			continue;
 		}
-		pte_drop_all(page * XI_MMU_PAGE);
-		if (g_flags[page] & F_AHEAD) {
-			g_flags[page] &= (uint8_t)~F_AHEAD;
-			stat_inc(&g_st.prefetch_dropped);
-		}
-		g_flags[page] |= F_BUSY;
-		if (g_reuse_on)
-			g_flags[page] |= F_TAKEN;
-		g_frame_of[page] = 0;
-		g_page_of[f] = 0;
-		v[n].page = page;
-		v[n].frame = f + 1u;
-		v[n].dirty = (g_flags[page] & F_DIRTY) != 0;
-		v[n].zero = 0;
-		++n;
+		victim_take(&v[n++], page, f);
 	}
 	IRQ_Restore(level);
 	/* in the clock's order, the last the most recent */
@@ -1064,7 +1265,7 @@ static uint32_t reclaim(void)
 			reuse_evicted(&g_reuse, v[i].page);
 
 	/* changed pages of all zeros are not written; their old copy goes */
-	uint32_t ndirty = 0;
+	uint32_t ndirty = 0, filled = 0;
 
 	for (uint32_t i = 0; i < n; ++i) {
 		if (v[i].dirty && page_is_zero(frame_ptr(v[i].frame))) {
@@ -1088,6 +1289,8 @@ static uint32_t reclaim(void)
 			} else
 				stat_inc(&g_st.file_dropped);
 		}
+		if (zip_store(&v[i]))
+			continue;
 		ndirty += v[i].dirty;
 		if (v[i].dirty) {
 			stat_inc(&g_st.ev_dirty);
@@ -1129,8 +1332,10 @@ static uint32_t reclaim(void)
 			      v[0].page * XI_MMU_PAGE);
 		uint64_t t0 = gettime();
 
+		filled = reclaim_fill(v + n, ndirty);
+		n += filled;
 		if (g_swap_mode == 2)
-			swap_out_kept(v, n, ndirty);
+			swap_out_kept(v, n, ndirty + filled);
 		else {
 			int batched = g_slot_top + ndirty <= g_slot_cap;
 			uint32_t run = batched ? g_slot_top : 0, k = 0;
@@ -1188,7 +1393,11 @@ static uint32_t reclaim(void)
 	for (uint32_t i = 0; i < n; ++i) {
 		uint8_t fl = g_flags[v[i].page];
 
-		if (v[i].dirty)
+		if (v[i].stays) {
+			g_flags[v[i].page] = fl | F_SWAP;
+			continue;
+		}
+		if (v[i].dirty || v[i].zipped)
 			fl |= F_SWAP;
 		/* no copy: the next touch gets a zero page */
 		if (v[i].zero)
@@ -1222,6 +1431,8 @@ struct CleanBatch {
 	uint32_t page[CLEAN_STAGE_PAGES], frame[CLEAN_STAGE_PAGES],
 		slot[CLEAN_STAGE_PAGES];
 	uint8_t done[CLEAN_STAGE_PAGES]; /* its bytes are on the card */
+	/* slots after the last page's, held so that its group goes out whole */
+	uint32_t pad;
 };
 
 /* Counts why a frame was rejected, interrupts off. First reason wins. */
@@ -1312,6 +1523,7 @@ static uint32_t clean_snapshot(struct CleanBatch *b)
 	uint32_t cand[CLEAN_STAGE_PAGES * 2u];
 
 	b->n = 0;
+	b->pad = 0;
 	uint32_t found = clean_scan(cand, CLEAN_STAGE_PAGES * 2u);
 	/*
 	 * At most a quarter of the usable frames at once: the clock skips them,
@@ -1381,6 +1593,8 @@ static uint32_t clean_snapshot(struct CleanBatch *b)
 				g_clean_stage + k * XI_MMU_PAGE, page);
 		++b->n;
 	}
+	while ((b->n + b->pad) % SWAP_GROUP)
+		swap_slot_use(&g_slots, slots[b->n + b->pad++]);
 	return b->n;
 }
 
@@ -1423,19 +1637,24 @@ static int clean_write(struct CleanBatch *b)
 		}
 		skips = 0;
 		uint64_t t0 = gettime();
+		/* the last group's rest gets the buffer's stale bytes */
+		uint32_t bytes =
+			(j - i + (j == b->n ? b->pad : 0)) * XI_MMU_PAGE;
 		int ok;
 #if defined(XI_WII_XIWL)
+		if (g_swap_fixed)
+			card_sim(1, b->slot[i] * XI_MMU_PAGE, bytes);
 		if (g_swap_fixed)
 			ok = wl_platform_fs_write_at(
 				     g_swap_fixed,
 				     (uint64_t)b->slot[i] * XI_MMU_PAGE,
 				     g_clean_stage + i * XI_MMU_PAGE,
-				     (j - i) * XI_MMU_PAGE) == WL_OK;
+				     bytes) == WL_OK;
 		else
 #endif
 			ok = kept_io_raw(1, b->slot[i] * XI_MMU_PAGE,
 					 g_clean_stage + i * XI_MMU_PAGE,
-					 (j - i) * XI_MMU_PAGE);
+					 bytes);
 		uint64_t ns = ns_since(t0);
 		uint32_t ms = (uint32_t)(ns / 1000000u);
 		/* the beat must not see half of a 64-bit add */
@@ -1443,7 +1662,7 @@ static int clean_write(struct CleanBatch *b)
 
 		stat_add64(&g_st.clean_ns, ns);
 		stat_inc(&g_st.clean_cmds);
-		stat_add(&g_st.clean_kb, ((j - i) * XI_MMU_PAGE) >> 10);
+		stat_add(&g_st.clean_kb, bytes >> 10);
 		stat_max(&g_st.clean_cmd_max_ms, ms);
 		IRQ_Restore(lv);
 		if (!ok || ms >= CLEAN_HANG_MS) {
@@ -1503,6 +1722,9 @@ static void clean_commit(struct CleanBatch *b)
 		}
 		IRQ_Restore(level);
 	}
+	for (uint32_t k = 1; k <= b->pad; ++k)
+		slot_give(b->slot[b->n - 1u] + k);
+	b->pad = 0;
 	count_slots();
 }
 
@@ -1579,10 +1801,88 @@ static uint32_t clean_pass(void)
 	return n;
 }
 
+/*
+ * With a store, the cleaner writes its oldest changed pages instead, so that
+ * a third of it can be had without a write. Returns the pages taken.
+ */
+static uint32_t zip_pass(void)
+{
+	static struct CleanBatch b;
+	uint32_t e[CLEAN_STAGE_PAGES], rs[8], rc[8], runs = 0, n = 0;
+	uint64_t t0 = gettime();
+
+	LWP_MutexLock(g_slow_lock);
+	b.n = b.pad = 0;
+	if (!rd_int(&g_clean_stop) && !g_clean_dead && !xi_wii_exiting() &&
+	    g_zip.free_units + g_zip.saved_units < g_zip.units / 3u)
+		n = zip_oldest(e, CLEAN_STAGE_PAGES, g_zip.pages) / SWAP_GROUP;
+	n = n ? swap_slots_take_groups(&g_slots, n, rs, rc, 8, &runs) : 0;
+	for (uint32_t r = 0; r < runs && n; ++r)
+		for (uint32_t s = rs[r] * SWAP_GROUP;
+		     s < (rs[r] + rc[r]) * SWAP_GROUP; ++s) {
+			const uint32_t i = e[b.n];
+			uint8_t *at = g_clean_stage + b.n * XI_MMU_PAGE;
+
+			zip_read(i, at);
+			g_zip.e[i].saved = ZIP_SAVING;
+			b.page[b.n] = g_zip.e[i].page;
+			b.frame[b.n] = g_zip.e[i].made;
+			b.slot[b.n] = s;
+			b.done[b.n++] = 0;
+			swap_slot_use(&g_slots, s);
+			if (g_slot_hash)
+				g_slot_hash[s] = page_hash(at, g_zip.e[i].page);
+		}
+	if (b.n) {
+		wr_int(&g_clean_batch, 1);
+		wr_int(&g_clean_io, 1);
+	}
+	LWP_MutexUnlock(g_slow_lock);
+	if (!b.n)
+		return 0;
+	uint64_t locked = ns_since(t0);
+
+	(void)clean_write(&b);
+	wr_int(&g_clean_io, 0);
+	t0 = gettime();
+	LWP_MutexLock(g_slow_lock);
+	for (uint32_t k = 0; k < b.n; ++k) {
+		const uint32_t i = zip_find(&g_zip, b.page[k]);
+
+		/* it may have come back meanwhile */
+		if (i != ZIP_NONE && g_zip.e[i].made == b.frame[k] &&
+		    b.done[k]) {
+			slot_set(b.page[k], b.slot[k]);
+			zip_save(&g_zip, i);
+			stat_inc(&g_st.clean_cleaned);
+		} else {
+			if (i != ZIP_NONE && g_zip.e[i].made == b.frame[k])
+				g_zip.e[i].saved = ZIP_CHANGED;
+			slot_give(b.slot[k]);
+			stat_inc(&g_st.clean_lost);
+		}
+	}
+	count_slots();
+	wr_int(&g_clean_batch, 0);
+	locked += ns_since(t0);
+	uint32_t level = IRQ_Disable();
+
+	stat_inc(&g_st.clean_batches);
+	stat_add64(&g_st.clean_lock_ns, locked);
+	IRQ_Restore(level);
+	LWP_MutexUnlock(g_slow_lock);
+	return b.n;
+}
+
 static void *clean_main(void *arg)
 {
 	(void)arg;
 	for (;;) {
+		if (g_zip_on) {
+			if (!g_ready || !g_clean_n || !zip_pass())
+				usleep(CLEAN_IDLE_US);
+			continue;
+		}
 		if (rd_int(&g_clean_stop) || g_clean_dead || !g_clean_n ||
 		    !g_ready || !clean_wanted(g_nfree, g_clean_n)) {
 			usleep(CLEAN_IDLE_US);
@@ -1827,8 +2127,16 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 		count_used();
 		IRQ_Restore(level);
 		uint8_t *p = frame_ptr(f);
+		uint32_t packed = g_zip_on ? zip_find(&g_zip, page) : ZIP_NONE;
+		int changed = 0;
 
-		if (g_flags[page] & F_SWAP) {
+		if (packed != ZIP_NONE) {
+			zip_read(packed, p);
+			/* no other copy: it is a changed page again */
+			changed = g_zip.e[packed].saved != ZIP_SAVED;
+			zip_drop(&g_zip, packed);
+			stat_inc(&g_st.zip_got);
+		} else if (g_flags[page] & F_SWAP) {
 			/*
 			 * Read ahead: FFXI_WII_AHEAD slots from this page's
 			 * on, rounded to whole groups in the kept file, in one
@@ -1880,15 +2188,15 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 #endif
 				{
 					/*
-					 * Whole groups: the page's own and
+					 * Whole units: the page's own and
 					 * those FFXI_WII_AHEAD fully covers.
 					 * Exact reads use the same window and
 					 * read fewer of its slots.
 					 */
-					lo = slot / SWAP_GROUP * SWAP_GROUP;
-					hi = hi / SWAP_GROUP * SWAP_GROUP;
-					if (hi < lo + SWAP_GROUP)
-						hi = lo + SWAP_GROUP;
+					lo = slot / READ_UNIT * READ_UNIT;
+					hi = hi / READ_UNIT * READ_UNIT;
+					if (hi < lo + READ_UNIT)
+						hi = lo + READ_UNIT;
 				}
 				if (hi - lo > g_stage_groups * SWAP_GROUP)
 					hi = lo + g_stage_groups * SWAP_GROUP;
@@ -1923,7 +2231,8 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 							 !(g_flags[q] &
 							   F_BUSY) &&
 							 !g_frame_of[q] &&
-							 g_slot[q] == k + 1u);
+							 g_slot[q] == k + 1u &&
+							 !zip_has(q));
 						placeable += k != slot &&
 							     want[k - lo];
 					}
@@ -1990,6 +2299,8 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 				if (!ok)
 					panic("a swap read failed", ea);
 			}
+			if (g_swap_lag)
+				usleep(g_swap_lag);
 			uint64_t ns = ns_since(t0);
 			/* the beat must not see half of a 64-bit add */
 			uint32_t lv0 = IRQ_Disable();
@@ -2042,7 +2353,7 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 				if (g_nfree && is_committed(q) &&
 				    (g_flags[q] & F_SWAP) &&
 				    !(g_flags[q] & F_BUSY) && !g_frame_of[q] &&
-				    g_slot[q] == k + 1u) {
+				    g_slot[q] == k + 1u && !zip_has(q)) {
 					uint32_t qf =
 						(uint32_t)g_free[--g_nfree] +
 						1u;
@@ -2083,6 +2394,9 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 		g_frame_of[page] = (uint16_t)f;
 		g_page_of[f - 1u] = page + 1u;
 		g_flags[page] &= (uint8_t)~(F_BUSY | F_DIRTY);
+		if (changed)
+			g_flags[page] =
+				(uint8_t)((g_flags[page] & ~F_SWAP) | F_DIRTY);
 		pte_insert(page * XI_MMU_PAGE, phys_of(p), PTE_PP_RW);
 		IRQ_Restore(level);
 		return;
@@ -2090,6 +2404,50 @@ static void data_fault(uint32_t ea, int load, uint32_t pc)
 }
 
 /* A code frame that holds nothing, interrupts off. */
+static struct XiMmuWaits g_waits;
+
+/* Interrupts off. */
+static void waits_add(uint32_t pc, uint32_t lr, uint32_t region, uint32_t us,
+		      uint32_t lock_us, uint32_t write_us)
+{
+	uint32_t i = 0;
+
+	++g_waits.n;
+	g_waits.us += us;
+	g_waits.lock_us += lock_us;
+	g_waits.write_us += write_us;
+	while (i < g_waits.kinds &&
+	       (g_waits.by[i].pc != pc || g_waits.by[i].lr != lr ||
+		g_waits.by[i].region != region))
+		++i;
+	if (i == XI_MMU_WAITS)
+		return;
+	if (i == g_waits.kinds) {
+		++g_waits.kinds;
+		g_waits.by[i] = (struct XiMmuWait){ pc, lr, region, 0, 0 };
+	}
+	++g_waits.by[i].n;
+	g_waits.by[i].us += us;
+}
+
+void xi_mmu_waits(struct XiMmuWaits *out)
+{
+	uint32_t level = IRQ_Disable();
+
+	*out = g_waits;
+	g_waits.n = g_waits.us = g_waits.lock_us = g_waits.write_us =
+		g_waits.kinds = 0;
+	IRQ_Restore(level);
+	for (uint32_t i = 1; i < out->kinds; ++i) {
+		const struct XiMmuWait w = out->by[i];
+		uint32_t j = i;
+
+		for (; j && out->by[j - 1].us < w.us; --j)
+			out->by[j] = out->by[j - 1];
+		out->by[j] = w;
+	}
+}
+
 static uint32_t code_frame(void)
 {
 	if (g_ncfree)
@@ -2206,7 +2564,7 @@ void xi_mmu_slow(uint8_t *frame)
 	}
 	LWP_MutexLock(g_slow_lock);
 	/* FFXI_WII_REUSE's time starts here, without other faults' reads */
-	uint64_t t1 = gettime();
+	uint64_t t1 = gettime(), wrote = g_st.write_ns;
 
 	stat_inc(&g_st.slow);
 	g_reuse_class = XI_MMU_REUSE_NONE;
@@ -2234,8 +2592,13 @@ void xi_mmu_slow(uint8_t *frame)
 	stat_add64(&g_st.slow_ns, (uint64_t)us * 1000u);
 	if (locked)
 		stat_add64(&g_st.locked_ns, (uint64_t)us * 1000u);
-	if (game)
+	if (game) {
 		stat_add64(&g_st.game_ns, (uint64_t)us * 1000u);
+		waits_add(srr0, *(uint32_t *)(frame + 0x9C),
+			  code ? XI_REG_CODE : region_of(&g_regmap, ea), us,
+			  us - own_us,
+			  (uint32_t)((g_st.write_ns - wrote) / 1000u));
+	}
 	stat_max(&g_st.fault_max_us, us);
 	if (!code) {
 		++g_data_slow;
@@ -2798,12 +3161,35 @@ static void swap_open(const char *swap_path)
 	stat_set(&g_st.swap_mode, (uint32_t)g_swap_mode);
 }
 
+/* The store's memory, from the end of the frames. */
+static void zip_setup(void)
+{
+	const char *e = getenv("FFXI_WII_ZIP_MB");
+	uint32_t mb = e && atoi(e) > 0 ? (uint32_t)atoi(e) : 0;
+
+	if (!mb || g_swap_mode != 2)
+		return;
+	if (mb > g_nframes / 512u)
+		mb = g_nframes / 512u;
+	if (!mb)
+		return;
+	g_nframes -= mb * 256u;
+	zip_init(&g_zip, g_frames + g_nframes * XI_MMU_PAGE, mb << 20);
+	g_zip_on = 1;
+	/* a fault packs them all before it returns */
+	g_batch = 8;
+	xi_logf("[mmu] packed pages: %u MB, %u units, %u pages at most (FFXI_WII_ZIP_MB=0 off)",
+		(unsigned int)mb, (unsigned int)g_zip.units,
+		(unsigned int)g_zip.entries);
+}
+
 int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 {
 	if (g_ready)
 		return 1;
 	g_panic_old = env_is("FFXI_WII_PANICOLD", "1");
 	g_zeroskip = !env_is("FFXI_WII_ZEROSKIP", "0");
+	g_cardsim = env_is("FFXI_WII_CARDSIM", "1");
 	g_pte_old = env_is("FFXI_WII_PTEOLD", "1");
 	g_slot_check = !env_is("FFXI_WII_SLOTCHECK", "0");
 	int discard_unknown = 0;
@@ -2818,10 +3204,13 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 	{
 		const char *e = getenv("FFXI_WII_AHEAD");
 
-		g_ahead = e && atoi(e) > 0 ? (uint32_t)atoi(e) : BATCH;
+		g_ahead = e && atoi(e) > 0 ? (uint32_t)atoi(e) : AHEAD;
 		g_ahead = g_ahead > AHEAD_MAX ? AHEAD_MAX : g_ahead;
 		g_ahead_old = env_is("FFXI_WII_AHEADOLD", "1");
 		const char *gp = getenv("FFXI_WII_AHEADGAP");
+		const char *lag = getenv("FFXI_WII_SWAPLAG");
+
+		g_swap_lag = lag && atoi(lag) > 0 ? (uint32_t)atoi(lag) : 0;
 
 		g_ahead_gap = gp && atoi(gp) >= 0 ? (uint32_t)atoi(gp) :
 						    AHEAD_GAP;
@@ -2989,6 +3378,7 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 	}
 	if (!stage_alloc())
 		return 0;
+	zip_setup();
 	g_nmain = g_nframes;
 	if (!early) {
 		extra = code_setup(blob_code_frames());
@@ -3156,6 +3546,7 @@ void xi_mmu_decommit(uint32_t ea, uint32_t size)
 			g_free[g_nfree++] = (uint16_t)(f - 1u);
 			count_used();
 		}
+		zip_forget(p);
 		if (g_slot[p]) {
 			slot_give(g_slot[p] - 1u);
 			g_slot[p] = 0;
@@ -3215,8 +3606,10 @@ void xi_mmu_freed(uint32_t start, uint32_t end, uint32_t gave,
 			slot_give(slot - 1u);
 		if (discard && (r & FREED_WAS_TAKEN) && g_reuse_on)
 			reuse_forget(&g_reuse, p);
-		if (discard && (r & FREED_DONE))
+		if (discard && (r & FREED_DONE)) {
 			file_forget(p);
+			zip_forget(p);
+		}
 		if (r & FREED_DONE) {
 			++done;
 			frames += (r & FREED_HAD_FRAME) != 0;
@@ -3276,6 +3669,7 @@ int xi_mmu_zero(uint32_t ea, uint32_t size)
 			zero_frame(frame_ptr(f));
 			g_flags[p] = (uint8_t)(fl | F_DIRTY);
 		} else {
+			zip_forget(p);
 			if (g_slot[p]) {
 				slot_give(g_slot[p] - 1u);
 				g_slot[p] = 0;
@@ -3385,6 +3779,7 @@ int xi_mmu_file_map(uint32_t ea, uint32_t size, void *h, uint64_t offset)
 			g_free[g_nfree++] = (uint16_t)(f - 1u);
 			count_used();
 		}
+		zip_forget(p);
 		if (g_slot[p]) {
 			slot_give(g_slot[p] - 1u);
 			g_slot[p] = 0;
@@ -3440,7 +3835,32 @@ int xi_mmu_committed(uint32_t ea)
 
 int xi_mmu_resident(uint32_t ea)
 {
-	return g_ready && ea < XI_MMU_WINDOW && g_frame_of[ea / XI_MMU_PAGE];
+	if (!g_ready || ea >= XI_MMU_WINDOW)
+		return 0;
+	if (g_frame_of[ea / XI_MMU_PAGE] || !g_zip_on)
+		return g_frame_of[ea / XI_MMU_PAGE] != 0;
+	uint32_t level = IRQ_Disable();
+	int has = zip_has(ea / XI_MMU_PAGE);
+
+	IRQ_Restore(level);
+	return has;
+}
+
+int xi_mmu_fetch(uint32_t ea)
+{
+	const uint32_t page = ea / XI_MMU_PAGE;
+	int out;
+
+	if (!g_ready || ea >= XI_MMU_WINDOW || xi_wii_exiting())
+		return 0;
+	/* a decommit takes the lock too, so the page stays committed */
+	LWP_MutexLock(g_slow_lock);
+	out = is_committed(page) && !g_frame_of[page] &&
+	      (g_flags[page] & F_SWAP) && !(g_flags[page] & F_FREED);
+	if (out)
+		data_fault(ea, 1, 0);
+	LWP_MutexUnlock(g_slow_lock);
+	return out;
 }
 
 int xi_mmu_pin(uint32_t ea, uint32_t size)
@@ -3483,6 +3903,10 @@ void xi_mmu_stats(struct XiMmuStats *s)
 	uint32_t level = IRQ_Disable();
 
 	memcpy(s, &g_st, sizeof(*s));
+	s->zip_pages = g_zip.pages;
+	s->zip_units = g_zip.units;
+	s->zip_free = g_zip.free_units;
+	s->zip_saved = g_zip.saved_units;
 	IRQ_Restore(level);
 }
 
@@ -4032,6 +4456,11 @@ int xi_mmu_resident(uint32_t ea)
 {
 	(void)ea;
 	return 1;
+}
+int xi_mmu_fetch(uint32_t ea)
+{
+	(void)ea;
+	return 0;
 }
 int xi_mmu_pin(uint32_t ea, uint32_t size)
 {
