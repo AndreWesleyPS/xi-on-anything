@@ -101,8 +101,10 @@ void job_names(void)
 		const char *n = r ? r->name[lang()] : NULL;
 		const char *a = r ? r->abbr[lang()] : NULL;
 
-		snprintf(S.names[j], sizeof(S.names[j]), "%s", n ? n : "");
-		snprintf(S.abbr[j], sizeof(S.abbr[j]), "%s", a ? a : "");
+		res_utf8(n ? n : "", (size_t)-1, S.names[j], sizeof(S.names[j]),
+			 0);
+		res_utf8(a ? a : "", (size_t)-1, S.abbr[j], sizeof(S.abbr[j]),
+			 0);
 	}
 }
 

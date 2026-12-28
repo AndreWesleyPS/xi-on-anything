@@ -288,16 +288,15 @@ struct St {
 	float pt = 1;
 } S;
 
-int lang(void)
-{
-	return xi_game_language() == 0 ? 1 : 0;
-}
-
+/* Good until the next call. */
 const char *zone_name(int id)
 {
-	const ResZone *z = id > 0 ? res_zone((uint32_t)id) : NULL;
+	static char name[64];
 
-	return z && z->name[lang()] ? z->name[lang()] : "";
+	name[0] = 0;
+	if (id > 0)
+		mod_zone_name((uint32_t)id, name, sizeof(name));
+	return name;
 }
 
 bool env_on(const char *name)

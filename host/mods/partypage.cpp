@@ -233,11 +233,6 @@ struct St {
 	int nhelp = 0;
 } S;
 
-int lang(void)
-{
-	return xi_game_language() == 0 ? 1 : 0;
-}
-
 float P(float points)
 {
 	return menu_list_pt(&S.list, points);
@@ -842,7 +837,7 @@ void member(ImDrawList *dl, int i, ImVec2 a, ImVec2 b)
 	float x = a.x + P(PAD), cy = (a.y + b.y) / 2, mw = P(70);
 	float zw = P(96), nw = b.x - x - 2 * mw - zw - P(36) - 3 * P(8);
 	char job[24], v[16];
-	const ResZone *z;
+	char zone[64];
 
 	if (lit || menu_list_body_pressed(&S.list, B_MEM * 1000 + i, -1))
 		dl->AddRectFilled(a, b, lit ? LIT : MOD_KEY_BG_DOWN);
@@ -878,10 +873,11 @@ void member(ImDrawList *dl, int i, ImVec2 a, ImVec2 b)
 	bar(dl, ImVec2(x, cy + P(3)), mw, m->mpp, MP_INK);
 	x += mw + P(8);
 	/* the zone, for a member somewhere else */
-	z = m->zone && m->zone != S.zone ? res_zone((uint32_t)m->zone) : NULL;
-	if (z && z->name[lang()])
+	if (m->zone && m->zone != S.zone) {
+		mod_zone_name((uint32_t)m->zone, zone, sizeof(zone));
 		mod_text(dl, false, P(11), ImVec2(x, cy - text_h(11) / 2), zw,
-			 DIM, z->name[lang()]);
+			 DIM, zone);
+	}
 }
 
 void members(ImDrawList *dl, ImVec2 a, ImVec2 b)

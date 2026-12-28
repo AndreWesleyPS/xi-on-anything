@@ -70,6 +70,17 @@ void mod_text(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
 	dl->AddText(f, size, at, col, t, NULL, 0, &clip);
 }
 
+void mod_zone_name(uint32_t id, char *out, size_t n)
+{
+	const ResZone *z = res_zone(id);
+	int l = xi_game_language() == 0 ? 1 : 0;
+	const char *name = NULL;
+
+	if (z)
+		name = z->name[l] && z->name[l][0] ? z->name[l] : z->name[!l];
+	res_utf8(name ? name : "", (size_t)-1, out, n, 0);
+}
+
 /* player_t and statusiconsentry_t (host/addons/game_fields.inc) */
 enum : uint32_t {
 	PL_STATUS_ICONS = 0x2cc, /* i16[32], with the timers below */

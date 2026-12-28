@@ -333,13 +333,18 @@ int first_row(void)
 	return 0;
 }
 
+/* Good until the next call. */
 const char *kind_name(const struct mod_ls_item *it)
 {
+	static char name[64];
 	const ResItem *r = res_item(it->item);
+	int l = lang();
 
-	if (!r)
-		return "";
-	return r->name[lang()][0] ? r->name[lang()] : r->name[!lang()];
+	name[0] = 0;
+	if (r)
+		res_utf8(r->name[l][0] ? r->name[l] : r->name[!l], (size_t)-1,
+			 name, sizeof(name), 0);
+	return name;
 }
 
 /* The item's label on the left: its group's name, else the item's. */
@@ -976,7 +981,7 @@ void member(ImDrawList *dl, int i, ImVec2 a, ImVec2 b)
 	bool lit = i == S.pick;
 	float x = a.x + P(PAD), cy = (a.y + b.y) / 2, rw = P(60), zw = P(150);
 	float nw = b.x - x - rw - zw - 3 * P(8);
-	const ResZone *z;
+	char zone[64];
 
 	if (lit || menu_list_body_pressed(&S.list, B_MEM * 1000 + i, -1))
 		dl->AddRectFilled(a, b, lit ? LIT : MOD_KEY_BG_DOWN);
@@ -991,10 +996,11 @@ void member(ImDrawList *dl, int i, ImVec2 a, ImVec2 b)
 		 rank_name(m->rank));
 	x += rw + P(8);
 	/* the zone, for a member somewhere else, as the game's list shows */
-	z = m->zone && m->zone != S.zone ? res_zone((uint32_t)m->zone) : NULL;
-	if (z && z->name[lang()])
+	if (m->zone && m->zone != S.zone) {
+		mod_zone_name((uint32_t)m->zone, zone, sizeof(zone));
 		mod_text(dl, false, P(11), ImVec2(x, cy - text_h(11) / 2), zw,
-			 DIM, z->name[lang()]);
+			 DIM, zone);
+	}
 }
 
 void members(ImDrawList *dl, ImVec2 a, ImVec2 b)

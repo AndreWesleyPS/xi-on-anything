@@ -25,6 +25,9 @@ ImVec2 mod_side_key(float w, float h, int slot);
 void mod_text(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
 	      ImU32 col, const char *t, bool centre = false);
 
+/* A zone's name in the game's language, as UTF-8. Empty if it has none. */
+void mod_zone_name(uint32_t id, char *out, size_t n);
+
 /*
  * Buffs and debuffs: yours (self) or a party member's 1-5 (by server id),
  * up to 32 ids into out, with the seconds left in secs (-1 unknown; only
