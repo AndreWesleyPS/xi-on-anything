@@ -54,5 +54,18 @@ void gheap_free(uint32_t p);
 uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only);
 uint32_t gheap_size(uint32_t p); /* ~0u if p is not a live block */
 uint32_t gheap_strdup(const char *s);
+/*
+ * A file is about to be read to addr. If that is in a large heap block, the
+ * 16 KB after the block become readable: the game reads past a short file.
+ * The Wii has no memory to spare for it.
+ */
+#ifdef FFXI_WII
+static inline void gheap_file_buffer(uint32_t addr)
+{
+	(void)addr;
+}
+#else
+void gheap_file_buffer(uint32_t addr);
+#endif
 /* A host thread allocates too from now on: the heap takes a lock. */
 void gheap_threaded(void);

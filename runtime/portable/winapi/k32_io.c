@@ -495,6 +495,7 @@ static void sh_ReadFile(Guest *g)
 		gt_set_error(ERROR_INVALID_HANDLE);
 		RET(0, 5);
 	}
+	gheap_file_buffer(ARG(1));
 	uint64_t t0 = rt_monotonic_ns();
 
 	gt_unlock(); /* file I/O may block: other guest threads run meanwhile */
