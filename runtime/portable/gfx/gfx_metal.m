@@ -9939,9 +9939,16 @@ static const char POST_MSL[] =
 	"  dist = sky ? u.cam.w : min(l, u.cam.w);\n"
 	"  return v / max(l, 1e-4);\n"
 	"}\n"
-	"// the ray to the surface (or as far as the rays go): steps spread as the square of their order, the first by this pixel's jitter (a 4x4 Bayer\n"
-	"// order turned a golden ratio each frame); the light in-scattered, each step lit where the cascades see the sun\n"
-	"struct SMO { float4 c [[color(0)]]; float t [[color(1)]]; };\n" /* the in-scatter and distance; what gets through */
+	"static float su_phase(float g, float mu) {\n"
+	"  float d = max(1.0 + g * g - 2.0 * g * mu, 1e-4);\n"
+	"  return min(0.25 * (1.0 - g * g) / pow(d, 1.5), 1.0);\n"
+	"}\n"
+	/*
+	 * The sky and far walls share the same distance at the fog limit.
+	 * With the volume on, keep shafts in alpha and full fog in RGB.
+	 * The scene depth picks between them at full resolution.
+	 */
+	"struct SMO { float4 c [[color(0)]]; float2 td [[color(1)]]; };\n"
 	"fragment SMO shaft_march(PV in [[stage_in]], constant SU& u [[buffer(0)]], depth2d<float> dt [[texture(0)]],\n"
 	"                            depth2d_array<float> sm [[texture(1)]], const device SL* LS [[buffer(1)]],\n"
 	"                            const device ushort* TL [[buffer(2)]]) {\n"
@@ -9958,9 +9965,9 @@ static const char POST_MSL[] =
 	"  int n = int(u.p.z);\n"
 	"  float g = u.sunc.w, mu = dot(dir, u.sun.xyz);\n"
 	"  // the forward lobe held to 1 (at g 0.6 it is 2.5 looking into the sun: the low sun washed the whole view out)\n"
-	"  float ph = min(0.25 * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5), 1.0);\n"
+	"  float ph = su_phase(g, mu);\n"
 	"  float ray = 0.75 * (1.0 + mu * mu);\n"
-	"  float T = 1.0, L = 0.0, ls = 0.0, lin = 0.0, llast = 1.0; float3 A = 0.0;\n"
+	"  float T = 1.0, L = 0.0, ls = 0.0, lin = 0.0, llast = 1.0, A = 0.0;\n"
 	"  for (int i = 0; i < n; ++i) {\n"
 	"    // steps closer together near the camera (t grows as the square): beams through trunks and arches are near\n"
 	"    float f = (float(i) + j) / float(n), t = dist * f * f, seg = 2.0 * dist * f / float(n);\n"
@@ -9979,14 +9986,14 @@ static const char POST_MSL[] =
 	"    ls += lit, lin += inr, llast = lit;\n"
 	"    float a = rho * seg;\n"
 	"    L += T * a * lit;\n"
-	"    if (vol && !sky) A += T * a * (1.0 - u.fs.x * (1.0 - lit));\n" /* the air's own light: the sky's, less in the sun's shadow */
+	"    if (vol) A += T * a * (1.0 - u.fs.x * (1.0 - lit));\n" /* the air's own light: the sky's, less in the sun's shadow */
 	"    T *= exp(-a);\n"
 	"  }\n"
-	"  SMO r; r.t = sky ? 1.0 : T;\n"
+	"  SMO r; r.td = float2(T, dist);\n"
 	"  if (u.hist.z < 0.0) { r.c = float4(ls / float(n), lin / float(n), 0.0, dist); return r; } // shafts_debug < 0: lit fraction, in-map fraction\n"
 	"  float3 o = u.sunc.rgb * (L * ph);\n"
+	"  if (vol) o += u.airc.rgb * (A * ray);\n"
 	"  if (vol && !sky) {\n"
-	"    o += u.airc.rgb * (A * ray);\n"
 	"    if (u.fv.z > 0.0) {\n" /* the ground mist: a layer some 1.5 units deep over the surface this ray ends on (the ground taken as */
 	"      // level there), in drifting patches; its depth along the ray in closed form, lit as the surface is: in the\n"
 	"      // sun's shadow by the sky alone (else a patch drifting over washes the shadows out, and they pulse)\n"
@@ -10018,8 +10025,9 @@ static const char POST_MSL[] =
 	"      }\n"
 	"    }\n"
 	"  }\n"
-	"  r.c = float4(select(float3(0.0), o, isfinite(o)), dist);\n"
-	"  r.t = sky ? 1.0 : T;\n"
+	"  float4 light = float4(o, vol ? L * ph : dist);\n"
+	"  r.c = select(float4(0.0), light, isfinite(light));\n"
+	"  r.td.x = T;\n"
 	"  return r;\n"
 	"}\n"
 	"// over frames: this frame's march and last frame's result where this texel's point was then, clamped to this frame's\n"
@@ -10029,21 +10037,23 @@ static const char POST_MSL[] =
 	"  int2 p = int2(in.pos.xy), hi = int2(u.lo.xy) - 1;\n"
 	"  float4 c = cur.read(uint2(p));\n"
 	"  if (u.hist.x <= 0.0) return c;\n"
-	"  float3 mn = c.rgb, mx = c.rgb;\n"
+	"  float4 mn = c, mx = c;\n"
 	"  for (int k = 0; k < 9; ++k) {\n"
 	"    if (k == 4) continue;\n"
-	"    float3 v = cur.read(uint2(clamp(p + int2(k % 3 - 1, k / 3 - 1), int2(0), hi))).rgb;\n"
+	"    int2 q = clamp(p + int2(k % 3 - 1, k / 3 - 1), int2(0), hi);\n"
+	"    float4 v = cur.read(uint2(q));\n"
 	"    mn = min(mn, v), mx = max(mx, v);\n"
 	"  }\n"
 	"  float2 fp = u.vp.xy + (float2(p) + 0.5) * (u.vp.zw * u.lo.zw);\n"
 	"  float dist;\n"
 	"  float3 dir = su_dir(u, fp, dt.read(uint2(clamp(fp, u.vp.xy, u.vp.xy + u.vp.zw - 1.0))), dist);\n"
-	"  float4 pc = u.pvp * float4(u.cam.xyz + dir * c.a - u.pcam.xyz, 1.0);\n"
+	"  float4 pc = u.pvp * float4(u.cam.xyz + dir * dist - u.pcam.xyz, 1.0);\n"
 	"  if (pc.w <= 1e-4) return c;\n"
 	"  float2 uv = float2(pc.x / pc.w * 0.5 + 0.5, 0.5 - pc.y / pc.w * 0.5);\n"
 	"  if (any(uv < 0.0) || any(uv > 1.0)) return c;\n"
-	"  float3 h = clamp(hist.sample(s, uv).rgb, mn, mx);\n"
-	"  return float4(mix(c.rgb, h, u.hist.y), c.a);\n"
+	"  float4 h = clamp(hist.sample(s, uv), mn, mx);\n"
+	"  if (u.wind.w <= 0.5) h.a = c.a;\n"
+	"  return mix(c, h, u.hist.y);\n"
 	"}\n"
 	"// onto the scene (screen-blended): the four small texels round each pixel, weighted by how near they are and how alike\n"
 	"// in distance - a wall's edge takes the wall's shafts, the sky beside it the sky's\n"
@@ -10051,7 +10061,10 @@ static const char POST_MSL[] =
 	"                           depth2d<float> dt [[texture(1)]], texture2d<float> tt [[texture(2)]]) {\n"
 	"  float2 fp = in.pos.xy;\n"
 	"  float dist;\n"
-	"  su_dir(u, fp, dt.read(uint2(fp)), dist);\n"
+	"  float d = dt.read(uint2(fp));\n"
+	"  bool vol = u.wind.w > 0.5, sky = d >= 0.99999;\n"
+	"  bool beams = vol && sky && u.hist.z >= 0.0;\n"
+	"  float3 dir = su_dir(u, fp, d, dist);\n"
 	"  float2 h = (fp - u.vp.xy) * (u.lo.xy / u.vp.zw) - 0.5;\n"
 	"  int2 b = int2(floor(h)), hi = int2(u.lo.xy) - 1;\n"
 	"  float2 fr = h - float2(b);\n"
@@ -10060,15 +10073,25 @@ static const char POST_MSL[] =
 	"    int2 o = int2(k & 1, k >> 1);\n"
 	"    uint2 q = uint2(clamp(b + o, int2(0), hi));\n"
 	"    float4 t = ft.read(q);\n"
+	"    float2 td = vol ? tt.read(q).rg : float2(1.0, t.a);\n"
 	"    float w = (o.x ? fr.x : 1.0 - fr.x) * (o.y ? fr.y : 1.0 - fr.y) + 1e-3;\n"
-	"    w *= exp(-abs(t.a - dist) / (0.05 * dist + 0.5));\n"
-	"    sum += t.rgb * w, ws += w;\n"
-	"    if (u.wind.w > 0.5) tsum += tt.read(q).r * w;\n"
+	"    w *= exp(-abs(td.y - dist) / (0.05 * dist + 0.5));\n"
+	"    sum += (beams ? u.sunc.rgb * t.a : t.rgb) * w;\n"
+	"    ws += w, tsum += td.x * w;\n"
+	"  }\n"
+	/* Thin silhouettes can fall between all four rays. */
+	"  if (vol && ws <= 1e-6 && u.hist.z >= 0.0) {\n"
+	"    float mu = dot(dir, u.sun.xyz);\n"
+	"    float ray = 0.75 * (1.0 + mu * mu);\n"
+	"    float3 light = u.sunc.rgb * su_phase(u.sunc.w, mu);\n"
+	"    tsum = exp(-su_tau(u, dir, dist));\n"
+	"    sum = (light + (sky ? 0.0 : u.airc.rgb * ray)) * (1.0 - tsum);\n"
+	"    ws = 1.0;\n"
 	"  }\n"
 	"  float3 c = ws > 1e-6 ? sum / ws : float3(0.0);\n"
 	"  if (u.hist.z != 0.0) return float4(saturate(c * abs(u.hist.z)), 1.0); // shafts_debug: the term alone, scaled (no blend)\n"
-	"  if (u.wind.w > 0.5) {\n" /* the fog volume: the scene dimmed by the air, what it scatters added (ONE, 1 - src alpha) */
-	"    float a = dt.read(uint2(fp)) >= 0.99999 ? 0.0 : saturate(1.0 - (ws > 1e-6 ? tsum / ws : 1.0));\n" /* (as marched: the mist's patches too) */
+	"  if (vol) {\n" /* the fog volume: the scene dimmed by the air, what it scatters added (ONE, 1 - src alpha) */
+	"    float a = sky ? 0.0 : saturate(1.0 - tsum / ws);\n"
 	"    float r = (fract(sin(dot(fp, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (u.hist.w > 0.0 ? 0.0 : 1.0 / 255.0);\n"
 	"    return float4(max(c + r, 0.0), a);\n"
 	"  }\n"
@@ -10171,9 +10194,10 @@ static struct {
 	 * two
 	 */
 	id<MTLTexture> sh, shist[2];
-	/* what gets through, as marched (the fog volume's) */
+	/* The fog volume's transmittance and distance. */
 	id<MTLTexture> sht;
 	int shist_at; /* which of shist[] the last frame wrote */
+	int sh_volume; /* history includes the air's own light */
 	uint64_t sh_serial; /* that frame (0: none) */
 	float sh_pvp[16],
 		sh_pcam[3]; /* its view's turn times projection, its camera */
@@ -10251,8 +10275,8 @@ static int post_init(MTLPixelFormat scene_fmt)
 					      MTLPixelFormatRGBA16Float, 0);
 		{
 			/*
-			 * Two targets: in-scatter and distance, and what gets
-			 * through.
+			 * Filter the light over time. Keep transmittance and
+			 * distance from this frame.
 			 */
 			MTLRenderPipelineDescriptor *pd =
 				[[MTLRenderPipelineDescriptor alloc] init];
@@ -10265,7 +10289,7 @@ static int post_init(MTLPixelFormat scene_fmt)
 			pd.colorAttachments[0].pixelFormat =
 				MTLPixelFormatRGBA16Float;
 			pd.colorAttachments[1].pixelFormat =
-				MTLPixelFormatR16Float;
+				MTLPixelFormatRG16Float;
 			NSError *err = nil;
 			g_post.smarch = [made(FX_MADE_PIPELINE, "post")
 				newRenderPipelineStateWithDescriptor:pd
@@ -10426,8 +10450,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 	int q = g_fxs.shafts_q >= 1.5f ? 2 : 1, div = q == 2 ? 3 : 5;
 	NSUInteger lw = (NSUInteger)(vw / div), lh = (NSUInteger)(vh / div);
 	lw = lw ? lw : 1, lh = lh ? lh : 1;
+	if (g_post.sh.width != lw || g_post.sh.height != lh)
+		g_post.sh_serial = 0;
 	if (!post_tex(&g_post.sh, lw, lh, MTLPixelFormatRGBA16Float) ||
-	    !post_tex(&g_post.sht, lw, lh, MTLPixelFormatR16Float) ||
+	    !post_tex(&g_post.sht, lw, lh, MTLPixelFormatRG16Float) ||
 	    !post_tex(&g_post.shist[0], lw, lh, MTLPixelFormatRGBA16Float) ||
 	    !post_tex(&g_post.shist[1], lw, lh, MTLPixelFormatRGBA16Float))
 		return;
@@ -10546,6 +10572,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 	      jy = u.cam[1] - g_post.sh_pcam[1],
 	      jz = u.cam[2] - g_post.sh_pcam[2];
 	int have = g_post.sh_serial && g_post.sh_serial + 1 == g_serial &&
+		   g_post.sh_volume == vol &&
 		   jx * jx + jy * jy + jz * jz < 25.0f && !cam_cut();
 	memcpy(u.pvp, g_post.sh_pvp, 64), memcpy(u.pcam, g_post.sh_pcam, 12);
 	u.hist[0] = have && g_fxs.shafts_debug >= 0.0f ? 1.0f : 0.0f,
@@ -10594,7 +10621,9 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 					g_post.scomp,
 		    (MTLViewport){ vx, vy, vw, vh, 0, 1 }, &u, sizeof u, out,
 		    depth, g_post.sht, tag);
-	g_post.shist_at ^= 1, g_post.sh_serial = g_serial;
+	g_post.shist_at ^= 1;
+	g_post.sh_volume = vol;
+	g_post.sh_serial = g_fxs.shafts_debug < 0.0f ? 0 : g_serial;
 	memcpy(g_post.sh_pvp, VP, 64), memcpy(g_post.sh_pcam, u.cam, 12);
 }
 

@@ -945,6 +945,73 @@ static void test_scene_fog(void)
 		gfx_fx_set("fog_max", 0.5f);
 }
 
+#ifdef __APPLE__
+/*
+ * Red fog and green shafts meet a blue wall at the fog limit.
+ * The far and near posts at columns 75 and 85 fall between samples
+ * at both resolutions.
+ */
+static void test_fog_skyline(void)
+{
+	GfxShadowFrame sh = { .size = 64,
+			      .ncascades = 1,
+			      .dir = { 0, -1, 0, 1 },
+			      .strength = 1,
+			      .c = { { .radius = 100, .valid = 1 } } };
+	GfxScene sc = { .fog = { 0, 30, 1 },
+			.fogcolor = { 1, 0, 0 },
+			.sun_color = { 0, 1, 0 },
+			.sun_dir = { 0, -1, 0, 1 } };
+	float wall[4][3] = {
+		{ -64, 64, 64 }, { 0, 64, 64 }, { -64, -64, 64 }, { 0, -64, 64 }
+	};
+	float post[4][3] = {
+		{ 11, 64, 64 }, { 12, 64, 64 }, { 11, -64, 64 }, { 12, -64, 64 }
+	};
+	float near_post[4][3] = { { 5.25f, 16, 16 },
+				  { 5.5f, 16, 16 },
+				  { 5.25f, -16, 16 },
+				  { 5.5f, -16, 16 } };
+
+	if (gfx_window_flags() & SDL_WINDOW_VULKAN)
+		return;
+	fx_only(NULL, 0);
+	gfx_fx_set("aa", 0);
+	gfx_fx_set("fog_modern", 1);
+	gfx_fx_set("post_shafts", 1);
+	identity(sc.view);
+	memcpy(sc.vp, SVP, sizeof(SVP));
+	for (int q = 1; q <= 2; ++q) {
+		const uint32_t *row = &g_spx[64 * SS];
+
+		gfx_fx_set("shafts_q", q);
+		scene_begin(1, 0xFF000000u);
+		memcpy(sc.proj, g_sproj, sizeof(g_sproj));
+		gfx_shadow_begin(&sh);
+		scene_quad(wall, 0xFF0000FFu);
+		scene_quad(post, 0xFF0000FFu);
+		scene_quad(near_post, 0xFF0000FFu);
+		gfx_scene_done(g_srt, &sc);
+		gfx_tex_read(g_srt, 0, 0, g_spx, SS * 4);
+		CHECK(spx(64, 64, 16) < 5 && spx(64, 64, 8) > 5,
+		      "fog %d sky %#x (want only green shafts)", q, row[64]);
+		CHECK(spx(63, 64, 16) > 130 && spx(63, 64, 0) < 30,
+		      "fog %d missed the wall edge %#x", q, row[63]);
+		CHECK(near(row[75], row[63], 10),
+		      "fog %d post %#x differs from wall %#x", q, row[75],
+		      row[63]);
+		/* The near post still shows some blue through the fog. */
+		CHECK(spx(85, 64, 0) > 30 && spx(85, 64, 0) < 60,
+		      "fog %d near post %#x", q, row[85]);
+		gfx_present(NULL);
+	}
+	gfx_shadow_begin(NULL);
+	gfx_fx_set("post_shafts", 0);
+	gfx_fx_set("fog_modern", 0);
+	gfx_fx_set("aa", 1);
+}
+#endif
+
 /* Bloom: a bright square glows onto the dark wall around it. */
 static void test_scene_bloom(void)
 {
@@ -1949,6 +2016,9 @@ static void test_scene_effects(void)
 	test_scene_gi();
 	test_scene_rt();
 	test_scene_rt_alpha();
+#ifdef __APPLE__
+	test_fog_skyline();
+#endif
 	CHECK(gfx_failures() == 0, "scene effects: %u failures",
 	      gfx_failures());
 	gfx_set_targets(g_rt, 0, 0, g_ds);
