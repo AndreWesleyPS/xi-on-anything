@@ -10109,6 +10109,9 @@ typedef struct LampZoneItem {
 	uint32_t first, count, prim, inst;
 } LampZoneItem;
 
+/* Lamps that cast shadows at most (scene_lamp_shadows). */
+#define LAMP_SH 24
+
 static struct {
 	GfxWorldLight l[256];
 	uint32_t n;
@@ -10126,9 +10129,9 @@ static struct {
 	 */
 	GfxTex *lsm, *dummy;
 	uint32_t lsize, nsh;
-	uint32_t lsm_dirty; /* bitmask of lsm layers holding drawn shadows */
-	float shpos[4][4]; /* the shadowed lamps' places (w: range) */
-	float shm[24][16]; /* their faces' matrices */
+	uint8_t lsm_dirty[LAMP_SH * 6]; /* lsm layers holding drawn shadows */
+	float shpos[LAMP_SH][4]; /* the shadowed lamps' places (w: range) */
+	float shm[LAMP_SH * 6][16]; /* their faces' matrices */
 	uint64_t sh_serial; /* the frame they were drawn */
 	/*
 	 * The zone in the same lamps' cubes (zlsm, Depth32F), kept per slot.
@@ -10136,9 +10139,9 @@ static struct {
 	 * frames for doors and lifts.
 	 */
 	GfxTex *zlsm;
-	float zpos[4][4];
-	uint64_t z_slot_serial[4];
-	uint32_t zlsm_dirty; /* bitmask of zlsm layers holding drawn shadows */
+	float zpos[LAMP_SH][4];
+	uint64_t z_slot_serial[LAMP_SH];
+	uint8_t zlsm_dirty[LAMP_SH * 6]; /* zlsm layers holding drawn shadows */
 	/*
 	 * The frame's opaque zone items from every batch, with their world
 	 * matrices, for the cubes at frame end
@@ -12623,13 +12626,13 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			      VkDescriptorBufferInfo st)
 {
 	uint32_t prev_nsh = g_lamps.nsh;
-	float prev_pos[4][4];
+	float prev_pos[LAMP_SH][4];
 	int want;
 
 	memcpy(prev_pos, g_lamps.shpos, sizeof(prev_pos));
 	g_lamps.nsh = 0;
 	want = (int)g_fxs.scene_lamp_shadows;
-	want = want < 0 ? 0 : want > 4 ? 4 : want;
+	want = want < 0 ? 0 : want > LAMP_SH ? LAMP_SH : want;
 	int has_chars = cf && cf->nbones && g_shd.nitems && g_shd.chars;
 	int has_zone = g_fxs.scene_lamp_zone > 0.0f &&
 		       g_lamps.zc_serial == g_serial && g_lamps.nzi;
@@ -12642,17 +12645,19 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 	if (!g_lamps.lsm || g_lamps.lsize != size) {
 		end_pass();
 		gfx_tex_destroy(g_lamps.lsm);
-		g_lamps.lsm = tex_array(VK_FORMAT_D16_UNORM, size, 24);
+		g_lamps.lsm = tex_array(VK_FORMAT_D16_UNORM, size, LAMP_SH * 6);
 		g_lamps.lsize = size;
-		g_lamps.lsm_dirty = 0;
+		memset(g_lamps.lsm_dirty, 0, sizeof(g_lamps.lsm_dirty));
 		if (!g_lamps.lsm)
 			return;
 	}
 	/*
-	 * Nearest lamps to the camera: lamps with a character in reach first,
-	 * then remaining nearest lamps when zone lamp shadows are active. Keep
-	 * still-active lamps in their previous slots so zlsm zone cubes stay
-	 * valid when lamp distances swap.
+	 * With the zone casting, the lamps whose light comes nearest the
+	 * camera, characters or not: a lamp without a shadow lights through
+	 * walls. Without it, the nearest with a character in reach. A lamp
+	 * shadowed last frame counts as a little nearer, so two at a like
+	 * distance do not swap. Still-active lamps keep their slots below, so
+	 * zlsm zone cubes stay valid.
 	 */
 	float dist[256];
 	uint32_t order[256];
@@ -12661,17 +12666,36 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 		float cx = p[0] - g_lamps.cam[0], cy = p[1] - g_lamps.cam[1],
 		      cz = p[2] - g_lamps.cam[2];
 		dist[i] = cx * cx + cy * cy + cz * cz;
+		if (has_zone) {
+			dist[i] = sqrtf(dist[i]) - p[3];
+			for (uint32_t s = 0; s < prev_nsh; ++s) {
+				float ex = p[0] - prev_pos[s][0],
+				      ey = p[1] - prev_pos[s][1],
+				      ez = p[2] - prev_pos[s][2];
+				if (ex * ex + ey * ey + ez * ez < 0.01f)
+					dist[i] -= 4.0f;
+			}
+		}
 		uint32_t j = i;
 		for (; j > 0 && dist[order[j - 1]] > dist[i]; --j)
 			order[j] = order[j - 1];
 		order[j] = i;
 	}
-	int raw[4] = { -1, -1, -1, -1 };
-	uint8_t raw_chars[4] = { 0 };
-	uint8_t picked[256] = { 0 };
+	int raw[LAMP_SH];
+	uint8_t raw_chars[LAMP_SH] = { 0 };
 	uint32_t np = 0;
 
-	if (has_chars) {
+	if (has_zone) {
+		float far = fmaxf(g_fxs.scene_lamp_far, 1.0f);
+
+		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
+		     ++o) {
+			if (dist[order[o]] > far)
+				break;
+			raw_chars[np] = (uint8_t)has_chars;
+			raw[np++] = (int)order[o];
+		}
+	} else {
 		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
 		     ++o) {
 			const GfxWorldLight *l = &g_lamps.l[order[o]];
@@ -12692,25 +12716,15 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			if (near) {
 				raw_chars[np] = 1;
 				raw[np++] = (int)order[o];
-				picked[order[o]] = 1;
-			}
-		}
-	}
-	if (has_zone) {
-		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
-		     ++o) {
-			if (!picked[order[o]]) {
-				raw[np++] = (int)order[o];
-				picked[order[o]] = 1;
 			}
 		}
 	}
 	if (!np)
 		return;
 	{
-		int pick[4] = { -1, -1, -1, -1 };
-		uint8_t pick_chars[4] = { 0 };
-		int used[4] = { 0, 0, 0, 0 };
+		int pick[LAMP_SH];
+		uint8_t pick_chars[LAMP_SH] = { 0 };
+		int used[LAMP_SH] = { 0 };
 		static const float AX[6][3][3] = {
 			/* Each face: right, up, forward */
 			{ { 0, 0, -1 }, { 0, -1, 0 }, { 1, 0, 0 } },
@@ -12724,6 +12738,8 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 		static uint32_t lcap;
 		int opened = 0;
 
+		for (uint32_t s = 0; s < np; ++s)
+			pick[s] = -1;
 		for (uint32_t s = 0; s < prev_nsh && s < np; ++s) {
 			for (uint32_t j = 0; j < np; ++j) {
 				const float *p;
@@ -12822,13 +12838,13 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 				}
 			}
 			if (!nl) {
-				if (!((g_lamps.lsm_dirty >> layer) & 1u))
+				if (!g_lamps.lsm_dirty[layer])
 					continue;
 				ts = shadow_pass_begin(g_lamps.lsm, layer,
 						       GFX_PASS_LAMPS, opened);
 				pass_close(ts);
 				opened = 1;
-				g_lamps.lsm_dirty &= ~(1u << layer);
+				g_lamps.lsm_dirty[layer] = 0;
 				continue;
 			}
 			ts = shadow_pass_begin(g_lamps.lsm, layer,
@@ -12840,7 +12856,7 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			for (uint32_t k = 0; k < nl; ++k)
 				cast_char(&c, &g_shd.items[list[k]]);
 			pass_close(ts);
-			g_lamps.lsm_dirty |= 1u << layer;
+			g_lamps.lsm_dirty[layer] = 1;
 		}
 	}
 	g_lamps.nsh = np;
@@ -12869,9 +12885,10 @@ static void lamp_zone_cubes(void)
 	if (!g_lamps.zlsm || g_lamps.zlsm->w != size) {
 		end_pass();
 		gfx_tex_destroy(g_lamps.zlsm);
-		g_lamps.zlsm = tex_array(VK_FORMAT_D32_SFLOAT, size, 24);
+		g_lamps.zlsm =
+			tex_array(VK_FORMAT_D32_SFLOAT, size, LAMP_SH * 6);
 		memset(g_lamps.z_slot_serial, 0, sizeof(g_lamps.z_slot_serial));
-		g_lamps.zlsm_dirty = 0;
+		memset(g_lamps.zlsm_dirty, 0, sizeof(g_lamps.zlsm_dirty));
 		if (!g_lamps.zlsm)
 			return;
 	}
@@ -12922,13 +12939,13 @@ static void lamp_zone_cubes(void)
 		Cast c;
 
 		if (!no) {
-			if (!((g_lamps.zlsm_dirty >> layer) & 1u))
+			if (!g_lamps.zlsm_dirty[layer])
 				continue;
 			ts = shadow_pass_begin(g_lamps.zlsm, layer,
 					       GFX_PASS_LAMPS, opened);
 			pass_close(ts);
 			opened = 1;
-			g_lamps.zlsm_dirty &= ~(1u << layer);
+			g_lamps.zlsm_dirty[layer] = 0;
 			continue;
 		}
 		ts = shadow_pass_begin(g_lamps.zlsm, layer, GFX_PASS_LAMPS,
@@ -12944,7 +12961,7 @@ static void lamp_zone_cubes(void)
 				  it->prim);
 		}
 		pass_close(ts);
-		g_lamps.zlsm_dirty |= 1u << layer;
+		g_lamps.zlsm_dirty[layer] = 1;
 	}
 	memcpy(g_lamps.zpos[s], g_lamps.shpos[s], 16);
 	g_lamps.z_slot_serial[s] = g_serial;
@@ -13074,6 +13091,81 @@ typedef struct WorldFx {
 } WorldFx;
 
 /*
+ * The sun's or moon's light as the scene renderer lit the zone. The game's own
+ * draws give it only for some views.
+ */
+struct zone_light {
+	float col[3], amb[3], dir[4]; /* dir[3] 1 with a sun or moon up */
+};
+static struct {
+	struct zone_light l;
+	uint64_t at; /* the frame it is from */
+	/* this frame's lights so far, and how many instances each lit */
+	struct zone_light seen[8];
+	uint32_t count[8], n, best;
+} g_zl;
+
+/*
+ * Counts the lights of one of this frame's zone batches. Each part of a zone
+ * has its own (a roofed part none), and which parts are drawn depends on the
+ * view, so the zone's light is the one most of the frame's instances use.
+ */
+static void zone_light(const GfxWorldFrame *f)
+{
+	if (g_zl.at != g_serial) {
+		g_zl.n = 0;
+		g_zl.best = 0;
+	}
+	for (uint32_t i = 0; i < f->ninst; ++i) {
+		const GfxWorldInst *w = &f->inst[i];
+		struct zone_light l;
+		uint32_t k = 0;
+
+		memcpy(l.col, w->sun_col, sizeof(l.col));
+		memcpy(l.amb, w->ambient, sizeof(l.amb));
+		memcpy(l.dir, w->sun_dir, sizeof(l.dir));
+		while (k < g_zl.n && memcmp(&g_zl.seen[k], &l, sizeof(l)))
+			++k;
+		if (k == g_zl.n) {
+			if (k == 8)
+				continue;
+			g_zl.seen[k] = l;
+			g_zl.count[k] = 0;
+			g_zl.n++;
+		}
+		if (++g_zl.count[k] > g_zl.count[g_zl.best])
+			g_zl.best = k;
+	}
+	if (g_zl.n) {
+		g_zl.l = g_zl.seen[g_zl.best];
+		g_zl.at = g_serial;
+	}
+}
+
+/* Whether the scene renderer drew the zone lately. */
+static int zone_lit(void)
+{
+	return g_zl.at && g_zl.at + 2 >= g_serial;
+}
+
+/*
+ * The sun's or moon's color for the effects, or NULL when there is none, and
+ * the ambient light with it. The zone's own when it was drawn lately: a draw of
+ * the moon just outside the view brings a light of its own.
+ */
+static const float *scene_sun(const GfxScene *s, const float **amb)
+{
+	if (zone_lit()) {
+		if (amb)
+			*amb = g_zl.l.amb;
+		return g_zl.l.dir[3] > 0.0f ? g_zl.l.col : NULL;
+	}
+	if (amb)
+		*amb = s->ambient;
+	return s->sun_dir[3] != 0.0f ? s->sun_color : NULL;
+}
+
+/*
  * Builds the effects' writes into w (x holds what they point at) and returns
  * how many. f is the zone's batch (its occlusion noted, lamps binned, items
  * kept for the cubes, per pixel only), or NULL for the characters'.
@@ -13087,6 +13179,8 @@ static uint32_t world_fx(WorldFx *x, const GfxWorldFrame *f, GfxTex *depth,
 		ao_note(f, depth);
 	int ao = ao_uniforms(&x->abi);
 
+	if (f)
+		zone_light(f);
 	if (f && tracing_on()) {
 		if (ao)
 			gfx_trace_f32_set(&gfx_trace.scene.ao_bound, 1.0f);
@@ -17959,8 +18053,7 @@ static float fog_at_cam(float sigma, float cam_y)
 /* The haze's density at the fixed height */
 static float fog_sigma(const GfxScene *s)
 {
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								600.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 600.0f;
 	fog_end = fminf(fmaxf(fog_end, 20.0f), 3000.0f);
 	float k = fmaxf(g_fxs.fog_density, 0.0f) * 3.2f /
 		  fog_end; /* exp(-3.2): 4% */
@@ -18037,16 +18130,19 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	      vh = (float)s->vp[3];
 	if (vw < 16 || vh < 16 || vx + vw > ct->w || vy + vh > ct->h)
 		vx = vy = 0, vw = (float)ct->w, vh = (float)ct->h;
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								600.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 600.0f;
 	u.cam[0] = iv[12], u.cam[1] = iv[13], u.cam[2] = iv[14],
 	u.cam[3] = fminf(fmaxf(fog_end, 20.0f), 3000.0f) * 1.5f;
 	/*
-	 * Toward the sun (or moon) in world space. The scene's is in camera
-	 * space.
+	 * Toward the sun (or moon) in world space: the zone's, or else the
+	 * scene's, which is in camera space.
 	 */
 	float sd[3] = { 0, -1, 0 };
-	if (s->sun_dir[3] != 0.0f)
+
+	if (zone_lit()) {
+		if (g_zl.l.dir[3] > 0.0f)
+			memcpy(sd, g_zl.l.dir, sizeof(sd));
+	} else if (s->sun_dir[3] != 0.0f)
 		for (int j = 0; j < 3; ++j)
 			sd[j] = s->sun_dir[0] * iv[j] +
 				s->sun_dir[1] * iv[4 + j] +
@@ -18063,11 +18159,12 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	int shafts = g_fxs.post_shafts > 0.0f && g_shd.zmap &&
 		     g_shd.cframe == g_serial && g_shd.u.dir[3] > 0.0f;
 	float up = fmaxf(-u.sun[1], 0.0f), low = 1.0f - up;
+	const float *zs = scene_sun(s, NULL);
+
 	for (int c = 0; c < 3; ++c)
-		u.sunc[c] = shafts || s->sun_dir[3] == 0.0f ?
-				    0.0f :
-				    fmaxf(s->sun_color[c], 0.0f) *
-					    (0.15f + 0.6f * low * low);
+		u.sunc[c] = shafts || !zs ? 0.0f :
+					    fmaxf(zs[c], 0.0f) *
+						    (0.15f + 0.6f * low * low);
 	/* The mist round a lamp uses its own density, not the haze's. */
 	u.p[0] = fog_at_cam(fog_sigma(s), u.cam[1]),
 	u.p[1] = fmaxf(g_fxs.fog_thin, 0.0f),
@@ -18124,8 +18221,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	memcpy(u.m, g_shd.u.m, sizeof u.m),
 		memcpy(u.cas, g_shd.u.cas, sizeof u.cas);
 	/* The haze: as thick as the game's fog, thicker the nearer its end */
-	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
-								1000.0f;
+	float fog_end = s->fog[1] > 1.0f ? s->fog[1] : 1000.0f;
 	fog_end = fminf(fmaxf(fog_end, 30.0f), 3000.0f);
 	memcpy(u.cam, g_shd.u.cam, 12);
 	u.cam[3] = fminf(fmaxf(g_fxs.shafts_dist, 10.0f), fog_end * 1.5f);
@@ -18137,9 +18233,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	 * are drawn, strongest with the light low
 	 */
 	float sc[3] = { 1.0f, 0.95f, 0.85f };
-	if (s->sun_dir[3] != 0.0f)
-		sc[0] = s->sun_color[0], sc[1] = s->sun_color[1],
-		sc[2] = s->sun_color[2];
+	const float *zs = scene_sun(s, NULL);
+
+	if (zs)
+		memcpy(sc, zs, sizeof(sc));
 	float up = fmaxf(-u.sun[1], 0.0f), low = 1.0f - up;
 	float k =
 		g_fxs.post_shafts * g_shd.u.info[2] *
@@ -19421,7 +19518,9 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 				gfx_normalize3(g_fx.sunw);
 			}
 			g_fx.sunw_seen = g_serial;
-			fx_ease(g_fx.suncol, s->sun_color, 3, 0.1f);
+			const float *zs = scene_sun(s, NULL);
+
+			fx_ease(g_fx.suncol, zs ? zs : s->sun_color, 3, 0.1f);
 		}
 		/*
 		 * Keep the sun for whatever wants it: its shadows, the god rays
@@ -19455,12 +19554,15 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 					fminf(fmaxf((e - 0.05f) / 0.15f, 0.0f),
 					      1.0f);
 			if (own) {
-				float dl = 0.2126f * s->sun_color[0] +
-					   0.7152f * s->sun_color[1] +
-					   0.0722f * s->sun_color[2];
-				float al = 0.2126f * s->ambient[0] +
-					   0.7152f * s->ambient[1] +
-					   0.0722f * s->ambient[2];
+				static const float none[3];
+				const float *amb, *zs = scene_sun(s, &amb);
+
+				if (!zs)
+					zs = none;
+				float dl = 0.2126f * zs[0] + 0.7152f * zs[1] +
+					   0.0722f * zs[2];
+				float al = 0.2126f * amb[0] + 0.7152f * amb[1] +
+					   0.0722f * amb[2];
 				float r = dl / fmaxf(dl + al, 1e-3f);
 				float want = fminf(
 					fmaxf((r - g_fxs.sun_direct) / 0.3f,
