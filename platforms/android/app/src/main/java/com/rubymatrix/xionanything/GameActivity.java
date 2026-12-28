@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.LightingColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -26,8 +27,10 @@ import android.os.Bundle;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -53,6 +56,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
+import org.libsdl.app.SDLSurface;
 
 /* The app's activity: SDL runs libmain.so (platforms/android/android_main.c) with the arguments from
  * getArguments(). Over the game's surface, Overlay draws the touch controls host/touch.c lays out
@@ -69,6 +73,32 @@ public final class GameActivity extends SDLActivity {
         overlay = new Overlay(this);
         mLayout.addView(overlay,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /* SDL's safe area leaves out the back gesture's strips and the navigation bar even while the bar
+     * is hidden, and Android may first report them when the keyboard opens. The picture then shrinks
+     * and stays small. Only a camera cutout covers the game, so SDL gets that inset alone. */
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        return new SDLSurface(context) {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30)
+                    super.onApplyWindowInsets(v, new WindowInsets.Builder(insets)
+                            .setInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.systemGestures()
+                                    | WindowInsets.Type.mandatorySystemGestures()
+                                    | WindowInsets.Type.tappableElement(), Insets.NONE)
+                            .build());
+                return insets;
+            }
+
+            /* SDL zeroes the insets when it goes full screen, so ask for them again. */
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                super.surfaceChanged(holder, format, width, height);
+                requestApplyInsets();
+            }
+        };
     }
 
     /* The game's native state cannot start over in the same process, and Android keeps a finished

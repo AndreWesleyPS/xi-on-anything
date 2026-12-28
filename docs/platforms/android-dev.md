@@ -139,7 +139,8 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
   safe area's pixels (beside a camera cutout) within a pixel budget (about 2.4 MP on a phone, 4 MP
   on a tablet or a Fold's inner screen; `FFXI_MAX_PIXELS` overrides it), and the interface at about a
   dp a pixel. It follows window changes, such as a Fold opened or closed. The frame is presented into
-  the safe area and the pointer is mapped to match.
+  the safe area and the pointer is mapped to match. The safe area leaves out only a camera
+  cutout, not the navigation bar or the back gesture's strips (`GameActivity.createSDLSurface`).
 - **Touch controls:** `host/touch.c`, from the sign-in screen on. It is SDL's virtual gamepad, so
   the game sees an Xbox pad.
   - A floating left stick, a drag elsewhere for the camera, PlayStation-shaped face buttons, the
