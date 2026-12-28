@@ -727,6 +727,10 @@ static float get(const Row *r)
 		return (float)user32_cmd_as_ctrl();
 	if (!strcmp(r->key, "@hires_glyphs"))
 		return (float)d3d8_hires_glyphs();
+	if (!strcmp(r->key, "@vector_icons"))
+		return (float)d3d8_vector_icons();
+	if (!strcmp(r->key, "@font_textures"))
+		return (float)d3d8_font_textures();
 	if (!strncmp(r->key, "@mods", 5))
 		return (float)mods_on(atoi(r->key + 5));
 	if (!strcmp(r->key, "@addon"))
@@ -836,6 +840,12 @@ static void set(const Row *r, float v)
 		g_host_touched = 1;
 	} else if (!strcmp(r->key, "@hires_glyphs")) {
 		d3d8_set_hires_glyphs(v != 0.0f);
+		g_host_touched = 1;
+	} else if (!strcmp(r->key, "@vector_icons")) {
+		d3d8_set_vector_icons(v != 0.0f);
+		g_host_touched = 1;
+	} else if (!strcmp(r->key, "@font_textures")) {
+		d3d8_set_font_textures(v != 0.0f);
 		g_host_touched = 1;
 	} else if (!strncmp(r->key, "@mods", 5)) {
 		mods_set_on(atoi(r->key + 5), v != 0.0f);
@@ -1777,6 +1787,24 @@ static const Row INTERFACE_ROWS[] = {
 	  0,
 	  0,
 	  "The menus' and nameplates' letters redrawn to stay sharp at any UI Scale. Off: the game's own." },
+	{ "Font Textures",
+	  "@font_textures",
+	  CHOICE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "The game's text drawn from larger font images. Off: the game's own." },
+	{ "Vector Status Icons",
+	  "@vector_icons",
+	  CHOICE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Buff and debuff icons redrawn to stay sharp at any UI Scale. Off: the game's own." },
 	HEADER_ROW("Addons"),
 	{ "Addon Scale",
 	  "@addon_scale",
@@ -1964,6 +1992,8 @@ static void save(void)
 				fprintf(f, "game_shadows=%d\n", g_own_shadows);
 			fprintf(f, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
 			fprintf(f, "hires_glyphs=%d\n", d3d8_hires_glyphs());
+			fprintf(f, "vector_icons=%d\n", d3d8_vector_icons());
+			fprintf(f, "font_textures=%d\n", d3d8_font_textures());
 			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
 			if (g_ui_scale > 0.0f)
 				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
@@ -6103,6 +6133,23 @@ void modern_frame(void)
 #endif
 }
 
+int modern_font_textures(const char *data_dir)
+{
+	char dir[1024], path[1100], buf[16];
+
+	if (data_dir) {
+		SDL_strlcpy(dir, data_dir, sizeof(dir));
+	} else {
+		char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+
+		SDL_strlcpy(dir, pref ? pref : "", sizeof(dir));
+		SDL_free(pref);
+	}
+	join(dir, "modern.cfg", path, sizeof(path));
+	return !cfg_value(path, "font_textures", buf, sizeof(buf)) ||
+	       atoi(buf) != 0;
+}
+
 void modern_init(const ModernSetup *setup)
 {
 	g_setup = *setup;
@@ -6175,6 +6222,9 @@ void modern_init(const ModernSetup *setup)
 	if (cfg_value(path, "hires_glyphs", buf, sizeof(buf)) &&
 	    !getenv("FFXI_HIRES_GLYPHS"))
 		d3d8_set_hires_glyphs(atoi(buf) != 0);
+	if (cfg_value(path, "vector_icons", buf, sizeof(buf)))
+		d3d8_set_vector_icons(atoi(buf) != 0);
+	d3d8_set_font_textures(modern_font_textures(g_data_dir));
 	if (cfg_value(path, "addon_scale", buf, sizeof buf)) {
 		float v = strtof(buf, NULL);
 		if (v >= 0.5f && v <= 4.0f)
