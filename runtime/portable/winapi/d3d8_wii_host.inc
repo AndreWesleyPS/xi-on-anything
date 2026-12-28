@@ -457,20 +457,20 @@ static struct {
 } g_zgb;
 static struct D3d8ZgxStats g_zgst;
 static GfxDraw g_zghd; /* the books' template: build_draw's of State settled */
-enum { ZGX_PASSES = 16, ZGX_PASS_WORDS = 256 + 8 * 32 + 17 + 6 };
+enum { ZGX_PASSES = 256, ZGX_PASS_WORDS = 256 + 8 * 32 + 17 + 6 };
 /*
- * a pass's identity a block, made as passes are met: the 16 at once took 34 KB
- * of MEM2 for the crowd's few
+ * The passes met, each by two 64-bit keys of its words. A street at dusk has
+ * more than 16, and one that loses its number has all its pieces made again.
  */
 struct ZgxPass {
+	uint64_t key[2];
 	uint32_t id;
-	uint32_t w[ZGX_PASS_WORDS];
 };
 static struct {
-	uint32_t n, next;
-	struct ZgxPass *p[ZGX_PASSES];
-	int (*room)(uint32_t bytes);
-	uint64_t refused;
+	uint32_t n, next, at;
+	struct ZgxPass p[ZGX_PASSES];
+	uint32_t last[ZGX_PASS_WORDS]; /* of the last new one, for the log */
+	uint32_t made, logged;
 } g_zgp;
 static uint32_t g_zgp_ids;
 
@@ -783,38 +783,68 @@ void d3d8_zgx_arm(void)
 		thunk_register_pre(D3D8, zgx_pre_hook);
 }
 
-/*
- * the pass's identity: every State field a material or a light set reads but
- * those the body sets, interned (a table of 16; full, a new number each, the
- * recipes of the old ones never found again)
- */
+/* the State fields the body sets, which no pass has */
 static const uint8_t k_zgx_body_rs[] = { 14, 15, 22, 27,  34,
 					 36, 37, 47, 139, 143 };
-void d3d8_zgx_room_hook(int (*ok)(uint32_t bytes))
+uint32_t d3d8_zgx_pass_bytes(uint32_t *passes, uint32_t *made)
 {
-	g_zgp.room = ok;
+	*passes = g_zgp.n;
+	*made = g_zgp.made;
+	g_zgp.made = 0;
+	return (uint32_t)sizeof(g_zgp);
 }
-uint32_t d3d8_zgx_pass_bytes(uint32_t *passes, uint64_t *refused)
-{
-	uint32_t n = 0;
 
-	for (uint32_t i = 0; i < ZGX_PASSES; ++i)
-		n += g_zgp.p[i] != NULL;
-	if (passes)
-		*passes = n;
-	if (refused)
-		*refused = g_zgp.refused;
-	return n * (uint32_t)sizeof(struct ZgxPass);
+/* whether the one stage of a zone's draw reads the texture factor */
+static int zgx_reads_factor(const uint32_t *t)
+{
+	static const uint8_t args[] = { 2, 3, 5, 6, 26, 27 };
+
+	for (unsigned int i = 0; i < sizeof(args); ++i)
+		if ((t[args[i]] & 15u) == 3u)
+			return 1;
+	return t[1] == 14u || t[4] == 14u; /* D3DTOP_BLENDFACTORALPHA */
 }
+
+/* a new pass: what sets it apart from the one before, for the first few */
+static void zgx_pass_note(const uint32_t *w)
+{
+	char b[200];
+	int at = 0;
+
+	g_zgp.made++;
+	if (g_zgp.n > 16 && g_zgp.logged < 40) {
+		g_zgp.logged++;
+		b[0] = 0;
+		for (int i = 0; i < ZGX_PASS_WORDS && at < 170; ++i)
+			if (w[i] != g_zgp.last[i])
+				at += snprintf(b + at, sizeof(b) - (size_t)at,
+					       " %d:%x>%x", i, g_zgp.last[i],
+					       w[i]);
+		rt_log("[zonegx] pass %u differs from the last new one in%s\n",
+		       g_zgp_ids + 1u, b);
+	}
+	memcpy(g_zgp.last, w, sizeof(g_zgp.last));
+}
+
+/*
+ * The pass's number: of every State field a material or a light set reads but
+ * those the body sets. Stage 1 is off (d3d8_zgx_open), so the later stages
+ * draw nothing. They and an unread factor keep what an effect left there.
+ */
 static uint32_t zgx_pass_id(void)
 {
 	static uint32_t w[ZGX_PASS_WORDS];
 	const State *s = &g_dev.cur;
+	uint64_t a = 0xcbf29ce484222325ull, b = 0x9e3779b97f4a7c15ull;
+	struct ZgxPass *p;
 
 	memcpy(w, s->rs, 256 * 4);
 	for (unsigned int i = 0; i < sizeof(k_zgx_body_rs); ++i)
 		w[k_zgx_body_rs[i]] = 0;
-	memcpy(w + 256, s->tss, 8 * 32 * 4);
+	if (!zgx_reads_factor(s->tss[0]))
+		w[60] = 0;
+	memset(w + 256, 0, 8 * 32 * 4);
+	memcpy(w + 256, s->tss[0], 32 * 4);
 	w[256 + 13] = w[256 + 14] =
 		0; /* (stage 0's addressing: the instance's) */
 	memcpy(w + 256 + 256, s->mat, 68);
@@ -822,24 +852,25 @@ static uint32_t zgx_pass_id(void)
 	w[256 + 256 + 18] = s->ps;
 	w[256 + 256 + 19] = g_targets.z != NULL, w[256 + 256 + 20] = s->vp[4],
 		      w[256 + 256 + 21] = s->vp[5];
-	for (uint32_t i = 0; i < g_zgp.n; ++i)
-		if (!memcmp(g_zgp.p[i]->w, w, sizeof(w)))
-			return g_zgp.p[i]->id;
-	uint32_t i;
-
-	if (g_zgp.n < ZGX_PASSES) {
-		i = g_zgp.n;
-		if (g_zgp.room && !g_zgp.room((uint32_t)sizeof(struct ZgxPass)))
-			return g_zgp.refused++, 0u;
-		g_zgp.p[i] = malloc(sizeof(struct ZgxPass));
-		if (!g_zgp.p[i])
-			return g_zgp.refused++, 0u;
-		g_zgp.n++;
-	} else
-		i = g_zgp.next++ % ZGX_PASSES;
-	memcpy(g_zgp.p[i]->w, w, sizeof(w));
-	g_zgp.p[i]->id = ++g_zgp_ids;
-	return g_zgp.p[i]->id;
+	for (int i = 0; i < ZGX_PASS_WORDS; ++i) {
+		a = (a ^ w[i]) * 1099511628211ull;
+		b = (b + w[i]) * 0xff51afd7ed558ccdull;
+		b ^= b >> 32;
+	}
+	for (uint32_t i = 0; i < g_zgp.n; ++i) {
+		p = &g_zgp.p[(g_zgp.at + i) % g_zgp.n];
+		if (p->key[0] == a && p->key[1] == b) {
+			g_zgp.at = (uint32_t)(p - g_zgp.p);
+			return p->id;
+		}
+	}
+	zgx_pass_note(w);
+	g_zgp.at = g_zgp.n < ZGX_PASSES ? g_zgp.n++ : g_zgp.next++ % ZGX_PASSES;
+	p = &g_zgp.p[g_zgp.at];
+	p->key[0] = a;
+	p->key[1] = b;
+	p->id = ++g_zgp_ids;
+	return p->id;
 }
 
 int d3d8_zgx_open(struct D3d8ZgxSeg *seg)

@@ -1494,13 +1494,8 @@ struct D3d8ZgxStats {
 	uint64_t lmakes, lmade_refused;
 };
 void d3d8_zgx_stats(struct D3d8ZgxStats *out);
-/*
- * the passes' identities kept a pass each, made as passes are met (16 at most):
- * ok (or NULL) asked before one is allocated, 0 refusing it (the segment
- * refused: the old way); the bytes they hold, how many, the refusals for room
- */
-void d3d8_zgx_room_hook(int (*ok)(uint32_t bytes));
-uint32_t d3d8_zgx_pass_bytes(uint32_t *passes, uint64_t *refused);
+/* the passes' table: its bytes, how many it has, the new ones since last */
+uint32_t d3d8_zgx_pass_bytes(uint32_t *passes, uint32_t *made);
 void d3d8_zgx_half(int half);
 int d3d8_zgx_shaders_held(
 	uint32_t vs,

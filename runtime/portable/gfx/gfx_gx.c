@@ -781,6 +781,10 @@ int gfx_init(void *sdl_window, int vsync)
 	 * than every sun-lit vertex lit by the processor
 	 */
 	wl_d3d8_set_light_clamp(env_on("FFXI_GX_LIGHTCLAMP"));
+	/* FFXI_GX_SPLITCAP=0: a very bright light goes to the processor */
+	const char *cap = getenv("FFXI_GX_SPLITCAP");
+
+	wl_d3d8_set_split_cap(!cap || strcmp(cap, "0") != 0);
 	/*
 	 * (xiwl's newer paths each with its way back, for bisecting a
 	 * console-only fault: FFXI_GX_VCOLITOLD=1 the vertex-colour material

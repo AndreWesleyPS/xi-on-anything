@@ -889,6 +889,8 @@ void wl_d3d8_set_ffarrays_old(bool on);
 // that lightheadroom cannot give exactly (or every one, with the switch d3d8lightheadroomold), clamped to 1 and at full,
 // rather than leave its lighting to the processor; approximate in that component (light.c gx_lights).
 void wl_d3d8_set_light_clamp(bool on);
+// The material's lights too bright for GX's eight slots held to what fits (light.c splitcap), not lit by the processor.
+void wl_d3d8_set_split_cap(bool on);
 // fetchlive: a fixed-function draw's fetch fills and converts the registers its state reads alone (light.c d3d8_ff_live:
 // the position, colour 0, the normal when lit or a coordinate is generated from it, the blend weights with VERTEXBLEND,
 // colour 1 when sent, the sets of the stages whose coordinates are made), not every register the fixed function may read

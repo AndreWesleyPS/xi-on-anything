@@ -19,7 +19,7 @@ enum {
 	ZGX_OWN_LISTS = 512,
 	ZGX_OWN_HEADS = 256,
 	ZGX_OWN_UNIT = 512, /* bytes the block is shared out in */
-	ZGX_OWN_UNITS = 2048, /* the most: a block of 1 MB */
+	ZGX_OWN_UNITS = 3072, /* the most: a block of 1.5 MB */
 	ZGX_OWN_BUSY = 3, /* frames */
 	ZGX_OWN_ASK = 60, /* frames a refusal of GX's holds for new lights */
 	ZGX_OWN_LIT = 2048, /* vertices lit again in a frame, about 5 ms */

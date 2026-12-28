@@ -488,6 +488,39 @@ void wl_d3d8_set_light_clamp(bool on) {
     g_light_clamp = on;
 }
 
+// splitcap (opt-in, wl_d3d8_set_split_cap): the material's lights past 1 that need more than COLOR0's eight slots
+// (lightheadroom's split) take what fits, the brightest held to its slots. GX's sum stops at 1 anyway, so only the narrow
+// band where that light grazes the surface is darker. For directional lights alone. Off: the processor's, as before.
+static bool g_split_cap;
+
+void wl_d3d8_set_split_cap(bool on) {
+    g_split_cap = on;
+}
+
+// the lights' slots brought down to eight, their colours held within them; false: not possible
+static bool split_fit(uint32_t split[8], float v[8][3], uint32_t n, uint32_t *slots) {
+    uint32_t i, c;
+
+    if (n > 8u) {
+        return false;
+    }
+    while (*slots > 8u) {
+        uint32_t most = 0;
+
+        for (i = 1; i < n; i++) {
+            most = split[i] > split[most] ? i : most;
+        }
+        split[most]--;
+        (*slots)--;
+    }
+    for (i = 0; i < n; i++) {
+        for (c = 0; c < 3u; c++) {
+            v[i][c] = v[i][c] > (float)split[i] ? (float)split[i] : v[i][c];
+        }
+    }
+    return true;
+}
+
 // lightheadroom: GX's light colours and ambient registers are bytes (0..1), so a light brighter than white (xi-on-anything's
 // sun, (1.2, 0.835, 0.424), ~23,000 vertices a frame) was refused, the processor lighting every vertex. Direct3D clamps
 // a vertex's lit colour at 1 after its sum (the D3D8 SDK's "Mathematics of Lighting"), the rasteriser interpolating the
@@ -1378,7 +1411,8 @@ static bool gx_lights_impl(WlD3d8Device *dev, const D3d8Decl *decl, const Lamp *
         // (every light within 1: at full, as before; vcolit's sum past 1, or an A past 1, clamped by GX before the
         // product, approximate, as before)
         ff->bright = can_half; // (at half but for the vertices' colours)
-    } else if (headroom && sources == 0 && slots <= 8u) {
+    } else if (headroom && sources == 0 &&
+               (slots <= 8u || (g_split_cap && ff->pl_kept == 0 && split_fit(split, v, kept, &slots)))) {
         // (the material's: each light past 1 as lights of the same direction within 1, exact; split below)
     } else if (g_light_clamp) {
         // (lightclamp: each component over 1 made 1, approximate; then lit as lights within 1, at full)
