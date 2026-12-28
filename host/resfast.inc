@@ -16,8 +16,9 @@
  * The game's searches read name, type and next of each resource they pass,
  * and its unlink walks the list of all resources for the one before. Here a
  * table by handle has those fields, so a search touches the resource it
- * finds, and an unlink the one before. Iterators (f_100740c0) stay the
- * game's: they stop at each match, so a table saves them little.
+ * finds, and an unlink the one before. A step of an iterator (f_100741e0)
+ * through a file passes the resources of other types the same way. One
+ * through the list of a type stays the game's.
  *
  * Only these write the fields once a resource is on the lists, and each is
  * wrapped: the link, the unlink and the setter of +8 (res_set_next). A
@@ -335,6 +336,78 @@ static void res_under_fast(Guest *g)
 	rt_return(g, out, 12);
 }
 
+#ifdef FFXI_WRAP_RES_ITER_NEXT
+extern GuestFn rt_wrap_res_iter_next;
+extern const GuestFn rt_orig_res_iter_next;
+#define RES_MARKS 64u
+
+/*
+ * res_iter_next: ecx an iterator over file +0, for type +8 and the bits +0x10
+ * of the name +0xc. It is at resource +0x14, +0x18 directories deep, and ends
+ * where the first directory does. The game notes its count of searches on each
+ * directory it goes into or out of, and passes over one that has the count.
+ * Those notes are made here once the step is known to be the table's.
+ */
+static void res_iter_next_fast(Guest *g)
+{
+	const uint32_t it = g->ecx, serial = rd32(FFXI_RES_SERIAL);
+	const uint32_t type = rd32(it + 8u), name = rd32(it + 0xcu),
+		       bits = rd32(it + 0x10u);
+	uint32_t mark[RES_MARKS], marks = 0, steps = 0, o = rd32(it + 0x14u), h,
+				  unused;
+	int32_t depth = (int32_t)rd32(it + 0x18u);
+	uint32_t found = 0;
+	struct res_node n, d;
+
+	if (!rd32(it) || !o || !res_ready())
+		goto game;
+	h = rd32(o + 0x14u);
+	if (res_place(h) == UINT32_MAX || rd32(h) != o || !res_see(h, &n))
+		goto game;
+	for (h = n.next;; h = n.next) {
+		if (!h)
+			break;
+		if (++steps > RES_STEPS || !res_see(h, &n))
+			goto game;
+		if (n.type == RES_DIR) {
+			uint32_t at = rd32(n.h), i = 0;
+
+			while (i < marks && mark[i] != at)
+				++i;
+			if (i < marks || rd32(at + 0x38u) == serial) {
+				if (!res_see(res_end_of(&n, &unused), &n))
+					goto game;
+			} else if (marks == RES_MARKS) {
+				goto game;
+			} else {
+				mark[marks++] = at;
+				++depth;
+			}
+		} else if (n.type == RES_END) {
+			if (marks == RES_MARKS || !res_see(n.dir, &d))
+				goto game;
+			mark[marks++] = rd32(d.h);
+			if (--depth < 0)
+				break;
+		}
+		if (n.type == type && (!name || (n.name & bits) == name)) {
+			if (!res_true(&n))
+				goto game;
+			found = rd32(n.h);
+			break;
+		}
+	}
+	for (uint32_t i = 0; i < marks; ++i)
+		wr32(mark[i] + 0x38u, serial);
+	wr32(it + 0x18u, (uint32_t)depth);
+	wr32(it + 0x14u, found);
+	rt_return(g, g->eax, 0);
+	return;
+game:
+	RT_NEXT(res_iter_next, res_iter_next_fast, g);
+}
+#endif
+
 static void gen_linked(uint32_t h);
 
 /* res_link puts ecx at the head of the list of all resources. */
@@ -455,6 +528,9 @@ static void setup_resfast(void)
 	RT_WRAP(res_find, RT_ORDER_LATE, res_find_fast);
 	RT_WRAP(res_next, RT_ORDER_LATE, res_next_fast);
 	RT_WRAP(res_under, RT_ORDER_LATE, res_under_fast);
+#ifdef FFXI_WRAP_RES_ITER_NEXT
+	RT_WRAP(res_iter_next, RT_ORDER_LATE, res_iter_next_fast);
+#endif
 	fprintf(stderr,
 		"[resfast] the resource lists in a table of %u, %u KB (FFXI_MCBFAST=2)\n",
 		RES_ROWS, (uint32_t)sizeof(*g_res) >> 10);

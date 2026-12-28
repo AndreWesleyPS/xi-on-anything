@@ -438,6 +438,38 @@ int k32_last_big_file(char *path, size_t n, uint64_t *size, uint64_t *ms)
 	return 1;
 }
 
+#ifdef FFXI_WII
+/*
+ * The game's thread waiting for a file is a frame that does not come. What it
+ * waited for each file is summed, and logged past 100 ms at its next open.
+ */
+static struct {
+	char path[48];
+	uint64_t ns, bytes;
+	uint32_t logged;
+} g_game_file;
+
+static void game_file_wait(const char *opened, uint64_t ns, int64_t bytes)
+{
+	if (!gt_is_game())
+		return;
+	if (opened) {
+		if (g_game_file.ns > 100000000u && g_game_file.logged < 200) {
+			g_game_file.logged++;
+			rt_log("[gamefile] the game waited %u ms for %s, %u KB\n",
+			       (unsigned int)(g_game_file.ns / 1000000u),
+			       g_game_file.path,
+			       (unsigned int)(g_game_file.bytes >> 10));
+		}
+		g_game_file.ns = g_game_file.bytes = 0;
+		snprintf(g_game_file.path, sizeof(g_game_file.path), "%s",
+			 game_part(opened));
+	}
+	g_game_file.ns += ns;
+	g_game_file.bytes += bytes > 0 ? (uint64_t)bytes : 0;
+}
+#endif
+
 static void sh_CreateFileA(Guest *g)
 {
 	char host[1400];
@@ -489,6 +521,9 @@ static void sh_CreateFileA(Guest *g)
 	 * Case matching and disk I/O run without the guest lock so the loader
 	 * thread does not stall the game thread.
 	 */
+#ifdef FFXI_WII
+	const uint64_t open_t0 = rt_monotonic_ns();
+#endif
 	IO_UNLOCK();
 	if (mapped == 1)
 		vfs_match_case(host);
@@ -503,6 +538,9 @@ static void sh_CreateFileA(Guest *g)
 		f ? (PlatError)0 :
 		    plat_error(); /* (before gt_lock, which may change it) */
 	IO_LOCK();
+#ifdef FFXI_WII
+	game_file_wait(host, rt_monotonic_ns() - open_t0, 0);
+#endif
 	if (!f) {
 		gt_set_error(win32_error(err));
 		trace_miss("CreateFileA", ARGS(0));
@@ -540,6 +578,9 @@ static void sh_ReadFile(Guest *g)
 	gt_lock();
 	k32_reads.ns += rt_monotonic_ns() - t0;
 	k32_reads.bytes += got > 0 ? (uint64_t)got : 0;
+#ifdef FFXI_WII
+	game_file_wait(NULL, rt_monotonic_ns() - t0, got);
+#endif
 	if (out)
 		wr32(out, got > 0 ? (uint32_t)got : 0);
 	if (got < 0) {

@@ -15,6 +15,8 @@
  *                          default on the Wii (weather_chunk below)
  *   FFXI_PS2_EVICTALL=1    a resource with no room frees every unused file
  *   FFXI_PS2_UNUSED=1      a file nobody took is freed once nobody waits
+ *   FFXI_PS2_RACEREAD=1    a race's skeleton read in the background. On by
+ *                          default on the Wii (race_read below)
  *
  * The guest lock is held in every function here.
  */
@@ -213,11 +215,70 @@ static void res_wait_ps2(Guest *g)
 	RT_NEXT(res_wait, res_wait_ps2, g);
 }
 
+#if defined(FFXI_SKEL_SYNC_RET) && defined(FFXI_SKEL_RACE_FILES)
+/*
+ * A character's skeleton and motions are one file a race, 1.6 to 2 MB. When
+ * the first of a race comes into view, XiSkeletonActor::SetUp reads it on the
+ * game's thread, and the last one leaving frees it. From a USB drive that is
+ * 300 to 400 ms with no frame, each time.
+ *
+ * The PS2 asks for it in the background there. So does the PC client for the
+ * characters of type 8, and after the call both do the same: a file that is
+ * not there yet gets a waiter, which sets the skeleton. So the call can ask.
+ *
+ * The player's own race is still read at once, as the zone starts with it.
+ */
+static int g_race_on;
+static uint32_t g_race_n; /* since the last line */
+
+static int race_read(Guest *g)
+{
+	const int32_t me = xi_game_player_index();
+	const uint32_t e = me >= 0 ? xi_game_entity((uint32_t)me) : 0;
+	uint32_t race;
+
+	if (!g_race_on || rd32(g->esp) != FFXI_SKEL_SYNC_RET || !e)
+		return 0;
+	race = rd8(e + 0xefu);
+	return race > 8u ||
+	       rt_arg(g, 1) != rd16(FFXI_SKEL_RACE_FILES + 2u * race);
+}
+
+static void race_setup(void)
+{
+	const char *e = getenv("FFXI_PS2_RACEREAD");
+
+#ifdef FFXI_WII
+	g_race_on = !e || atoi(e);
+#else
+	g_race_on = e && atoi(e);
+#endif
+}
+#else
+static int g_race_on;
+static uint32_t g_race_n;
+
+static int race_read(Guest *g)
+{
+	(void)g;
+	return 0;
+}
+
+static void race_setup(void)
+{
+}
+#endif
+
 /* res_sync, res_sync2: (where the handle goes, file), loaded at once */
 static void res_sync_ps2(Guest *g)
 {
 	uint32_t out = rt_arg(g, 0);
 
+	if (race_read(g)) {
+		g_race_n++;
+		res_ask_ps2(g);
+		return;
+	}
 	RT_NEXT(res_sync, res_sync_ps2, g);
 	ask_bare(rd32(out));
 }
@@ -541,7 +602,8 @@ static void load_reads_frame(void)
 
 static void load_reads_setup(int reads, int cancel, int unused)
 {
-	if (!reads && !cancel && !unused)
+	race_setup();
+	if (!reads && !cancel && !unused && !g_race_on)
 		return;
 	g_load = calloc(LOADS_MAX, sizeof(*g_load));
 	g_ask = calloc(ASKS_MAX, sizeof(*g_ask));
@@ -776,6 +838,9 @@ static void ps2load_setup(void)
 	load_reads_setup(reads, cancel, unused);
 	load_heaps_setup(elem, evict, weather);
 	g_ps2load_any = reads || cancel || elem || evict || unused || weather;
+#ifdef HAVE_LOAD_READS
+	g_ps2load_any |= g_race_on;
+#endif
 	if (g_ps2load_any)
 		fprintf(stderr,
 			"[ps2load] as on the PS2: few read buffers %s (%d), reads nobody wants dropped %s, small types in Elem %s, every unused file freed for room %s, files nobody took freed %s; the zone's weathers in Extend %s\n",
@@ -795,10 +860,11 @@ static void ps2load_log(void)
 #ifdef HAVE_LOAD_READS
 	if (g_ask) {
 		fprintf(stderr,
-			"[ps2load] loads %u; buffers at most %u, %u KB, waits %u; reads dropped %u; files nobody took %u freed, %u KB, %u watched\n",
+			"[ps2load] loads %u; buffers at most %u, %u KB, waits %u; reads dropped %u; files nobody took %u freed, %u KB, %u watched; skeletons asked for in the background %u\n",
 			g_loads_live, g_load_n.held, g_load_n.bytes >> 10,
 			g_load_n.waits, g_load_n.cancelled, g_load_n.freed,
-			g_load_n.freed_bytes >> 10, g_asks);
+			g_load_n.freed_bytes >> 10, g_asks, g_race_n);
+		g_race_n = 0;
 		memset(&g_load_n, 0, sizeof(g_load_n));
 	}
 #endif

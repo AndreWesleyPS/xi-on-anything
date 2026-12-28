@@ -370,7 +370,7 @@ static void made_lower(Guest *g)
 }
 
 /* Behind the native code: what it leaves to the game's. */
-enum { LEFT_MAKE, LEFT_FREE, LEFT_FIND, LEFT_PREV, LEFTS };
+enum { LEFT_MAKE, LEFT_FREE, LEFT_FIND, LEFT_PREV, LEFT_ITER, LEFTS };
 static uint32_t g_left[LEFTS], g_handles;
 #define LEFT(name, what)                       \
 	static void left_##name(Guest *g)      \
@@ -385,6 +385,7 @@ LEFT(mcb_free_mem, LEFT_FREE)
 LEFT(res_find, LEFT_FIND)
 LEFT(res_next, LEFT_FIND)
 LEFT(res_under, LEFT_FIND)
+LEFT(res_iter_next, LEFT_ITER)
 
 static void left_res_prev(Guest *g)
 {
@@ -1063,6 +1064,7 @@ static void run(int native, int count, uint32_t ops, struct shared *out)
 		RT_WRAP(res_find, 100, left_res_find);
 		RT_WRAP(res_next, 100, left_res_next);
 		RT_WRAP(res_under, 100, left_res_under);
+		RT_WRAP(res_iter_next, 100, left_res_iter_next);
 		RT_WRAP(res_prev, 100, left_res_prev);
 	}
 	RT_HOOK(heap_free, RT_ORDER_NORMAL, on_free);

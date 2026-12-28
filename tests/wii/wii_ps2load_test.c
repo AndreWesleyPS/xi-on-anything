@@ -68,6 +68,19 @@ static uint32_t res_block_size(uint32_t res)
 	return rd32(res - 0x18u) - res;
 }
 
+/* The player, whose race the skeleton rule reads. 0: not in the world. */
+static uint32_t g_player;
+
+static int32_t xi_game_player_index(void)
+{
+	return g_player ? 5 : -1;
+}
+
+static uint32_t xi_game_entity(uint32_t index)
+{
+	return index == 5u ? g_player : 0;
+}
+
 #include "resfree.inc"
 #include "ps2load.inc"
 
@@ -1508,6 +1521,42 @@ static const struct mode MODE[] = {
 	{ .name = "full heap, all", .on = "RCEVUF", .scene = CROWDED },
 };
 
+/*
+ * FFXI_PS2_RACEREAD: SetUp's call for another race's file is the only one that
+ * asks in the background.
+ */
+static void race_check(void)
+{
+	Guest g = { .esp = STACK - 0x100u };
+	const uint32_t was = g_race_on;
+
+	wr32(g.esp, FFXI_SKEL_SYNC_RET);
+	for (uint32_t me = 1; me <= 8u; ++me) {
+		g_player = STACK + 0x1000u;
+		wr8(g_player + 0xefu, (uint8_t)me);
+		for (uint32_t race = 1; race <= 8u; ++race) {
+			const uint32_t id =
+				rd16(FFXI_SKEL_RACE_FILES + 2u * race);
+
+			CHECK(id);
+			wr32(g.esp + 8u, id);
+			g_race_on = 1;
+			/* Tarutaru men and women share a file */
+			CHECK(race_read(&g) ==
+			      (id != rd16(FFXI_SKEL_RACE_FILES + 2u * me)));
+			g_race_on = 0;
+			CHECK(!race_read(&g));
+		}
+	}
+	g_race_on = 1;
+	wr32(g.esp, FFXI_SKEL_SYNC_RET + 1u);
+	CHECK(!race_read(&g));
+	wr32(g.esp, FFXI_SKEL_SYNC_RET);
+	g_player = 0;
+	CHECK(!race_read(&g));
+	g_race_on = (int)was;
+}
+
 static void run(const struct mode *m, const char *dll, struct result *r)
 {
 	static const char *const VAR[] = {
@@ -1548,6 +1597,7 @@ static void run(const struct mode *m, const char *dll, struct result *r)
 	CHECK(resfree_wanted() == !!strchr(m->on, 'F'));
 	ps2load_setup();
 	CHECK(ps2load_wanted() == (strpbrk(m->on, "RCEVUW") != NULL));
+	race_check();
 	RT_HOOK(load_read, RT_ORDER_LATE, on_load_read);
 	RT_WRAP(mcb_make, RT_ORDER_LATE, on_mcb_make);
 	RT_WRAP(load_new, RT_ORDER_LATE, on_load_new);

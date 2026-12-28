@@ -274,6 +274,22 @@ static void seen_report(void)
 	memset(g_seen, 0, sizeof g_seen);
 }
 
+#ifdef FFXI_WII
+#include "catch_up.h"
+
+static int catch_up_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_CATCHUP");
+
+		on = !e || strcmp(e, "0") != 0;
+	}
+	return on;
+}
+#endif
+
 static void steady_delta(uint64_t now, double dt)
 {
 	if (dt > 20.0)
@@ -312,6 +328,13 @@ static void steady_delta(uint64_t now, double dt)
 		/* the display's time; the steady delta starts from it again */
 		dt = g_aim.dt;
 		world = wall - dt;
+#ifdef FFXI_WII
+	} else if (catch_up_on()) {
+		double owed = wall - world;
+
+		dt = catch_up_step(median, &owed);
+		world = wall - owed - dt;
+#endif
 	} else if (dt <= median * 1.5) {
 		/*
 		 * A dropped frame (1.5 times the usual length) moves the world
@@ -1532,6 +1555,10 @@ static void motion_log(void)
 	fflush(f);
 }
 
+#ifdef FFXI_WII
+#include "snap_log.h"
+#endif
+
 /* The refresh rate of the window's display, asked once a second. */
 static double display_hz(uint64_t now)
 {
@@ -1768,6 +1795,9 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced,
 		   int world)
 {
 	motion_log();
+#ifdef FFXI_WII
+	snap_log();
+#endif
 	g_menus30 = menus30, g_unpaced = unpaced;
 	if (g_env_limit)
 		limit = g_env_limit;

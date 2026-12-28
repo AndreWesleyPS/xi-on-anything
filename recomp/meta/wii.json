@@ -4,6 +4,7 @@
   "builds": {
     "2025-11-12": {
       "stack_returns": {
+        "occl_ondraw": "0x100cc3cd",
         "shadow_make": "0x10033551"
       },
       "addresses": {
@@ -201,6 +202,7 @@
         "res_list": "0x1047add4",
         "res_make": "0x10071080",
         "res_pool": "0x1047af78",
+        "res_serial": "0x1047af80",
         "res_tasks": "0x1047af88",
         "res_texinfo_ret": "0x10073350",
         "res_waiter_cb1": "0x100d1140",
@@ -220,6 +222,8 @@
         "shadow_ground_verts": "0x106042e0",
         "shadow_ground_zbias": "0x105fcee0",
         "shadow_ground_zbias_end": "0x105ece58",
+        "skel_race_files": "0x1035d418",
+        "skel_sync_ret": "0x100d35e7",
         "tasks": "0x1047af90",
         "ui_rect": "0x105ecb0c",
         "uipkt_clip": "0x105ecb0c",
@@ -331,6 +335,7 @@
         "res_find": "0x100720d0",
         "res_hold": "0x10084e20",
         "res_iter": "0x100743d0",
+        "res_iter_next": "0x100741e0",
         "res_link": "0x10071e40",
         "res_next": "0x10072240",
         "res_prev": "0x10071de0",
