@@ -2,8 +2,9 @@
  * Config > Advanced and its pages. See modern.h.
  *
  * How the game's menus work (FFXiMain 2026-09-03):
- * - Menus are layouts from the menu DAT (English: ROM/119/51.DAT, chunk type
- *   0x30). The menu manager (0x10621838) opens them by name.
+ * - Menus are layouts from the menu DAT (English: ROM/119/51.DAT, Japanese:
+ *   ROM/91/15.DAT, chunk type 0x30). The menu manager (0x10621838) opens them
+ *   by name.
  * - A static menu table (0x103722d8) names each menu's handler: name, a
  *   pointer to the global that holds the handler, flags.
  * - What a menu shows is sprites (chunk type 0x31 sheets: quads of the game's
@@ -50,6 +51,7 @@
 #include "build.h"
 #include "cachedir.h"
 #include "prefpath.h"
+#include "../runtime/portable/gamecore/gamecore_config.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "ui/datui.h"
 #include "frame.h"
@@ -2231,7 +2233,21 @@ static uint8_t *dat_chunk(const char *file, int type, const char *name,
 	return out;
 }
 
-/* The layout called name in the menu DAT (the lobby's: 50.DAT). */
+/* The menu DAT of the game's language. */
+static const char *menu_dat(void)
+{
+	return gamecore_language() == GAMECORE_JAPANESE ? "ROM\\91\\15.DAT" :
+							  "ROM\\119\\51.DAT";
+}
+
+/* The lobby's menu DAT, the same way. */
+static const char *lobby_dat(void)
+{
+	return gamecore_language() == GAMECORE_JAPANESE ? "ROM\\91\\16.DAT" :
+							  "ROM\\119\\50.DAT";
+}
+
+/* The layout called name in one of them. */
 static uint8_t *dat_layout_in(const char *file, const char *name, size_t *size)
 {
 	return dat_chunk(file, 0x30, name, size);
@@ -2239,7 +2255,7 @@ static uint8_t *dat_layout_in(const char *file, const char *name, size_t *size)
 
 static uint8_t *dat_layout(const char *name, size_t *size)
 {
-	return dat_layout_in("ROM\\119\\51.DAT", name, size);
+	return dat_layout_in(menu_dat(), name, size);
 }
 
 static void w16(uint8_t *p, int v)
@@ -4721,7 +4737,7 @@ static const uint8_t *sheet_sprite(const uint8_t *p, size_t n, int index,
 static int lobby_sheet(void)
 {
 	size_t n;
-	uint8_t *win = dat_chunk("ROM\\119\\50.DAT", 0x31, LOBBY_WIN_SHEET, &n);
+	uint8_t *win = dat_chunk(lobby_dat(), 0x31, LOBBY_WIN_SHEET, &n);
 	int nparts = 0;
 	const uint8_t *parts =
 		win ? sheet_sprite(win, n, LOBBY_PANEL, &nparts) : NULL;
@@ -4801,7 +4817,7 @@ static int lobby_sheet(void)
 static uint8_t *lobby_layout(size_t *out_size)
 {
 	size_t size;
-	uint8_t *src = dat_layout_in("ROM\\119\\50.DAT", LOBBY_NAME, &size);
+	uint8_t *src = dat_layout_in(lobby_dat(), LOBBY_NAME, &size);
 	if (!src || src[0x11] != LOBBY_ITEMS) {
 		free(src);
 		return NULL;
@@ -5135,11 +5151,15 @@ static int setup(void)
 	g_npages = g_addons ? NPAGES : NPAGES - 1;
 	add_mod_rows();
 	list_pages();
+	/*
+	 * A duplicate is spare even when its menu exists, as conf1win does in
+	 * Japanese: the game uses the first entry.
+	 */
 	for (size_t k = 0; k < sizeof SPARES / sizeof SPARES[0]; ++k)
 		if (!guest_is(SPARES[k].at, SPARES[k].was, 16) ||
-		    (SPARES[k].dup &&
-		     !guest_is(SPARES[k].at - 0x2c, SPARES[k].was, 16)) ||
-		    find_layout(SPARES[k].was))
+		    (SPARES[k].dup ?
+			     !guest_is(SPARES[k].at - 0x2c, SPARES[k].was, 16) :
+			     find_layout(SPARES[k].was) != 0))
 			return 0;
 	g_actions_ok =
 		guest_is(ACTION_LISTS, ACTIONS_KNOWN, sizeof ACTIONS_KNOWN);
@@ -5171,8 +5191,8 @@ static int setup(void)
 	uint8_t *c = config_layout(&csize);
 	if (!c) {
 		fprintf(stderr,
-			"[modern] the Config list in %s\\ROM\\119\\51.DAT is not the one known\n",
-			g_game);
+			"[modern] the Config list in %s\\%s is not the one known\n",
+			g_game, menu_dat());
 		return 0;
 	}
 	g_sheet_guest = gbytes(S.p, (uint32_t)S.n), g_nsprites = S.sprites;

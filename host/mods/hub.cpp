@@ -533,7 +533,6 @@ void read_party(void)
 {
 	int members = 0, trusts = 0;
 	uint32_t pm0 = xi_game_party_member(0);
-	const ResZone *z;
 
 	for (uint32_t i = 0; i < 6; ++i) {
 		uint32_t p = xi_game_party_member(i);
@@ -556,9 +555,10 @@ void read_party(void)
 			 "Opens mod");
 	S.tiles[T_PARTY].grey = mods_party_trusts_only() != 0;
 
-	z = pm0 ? res_zone(xi_game_rd16(pm0 + PM_ZONE)) : NULL;
-	snprintf(S.tiles[T_MAP].sub, sizeof(S.tiles[T_MAP].sub), "%s",
-		 z && z->name[lang()] ? z->name[lang()] : "");
+	S.tiles[T_MAP].sub[0] = 0;
+	if (pm0)
+		mod_zone_name(xi_game_rd16(pm0 + PM_ZONE), S.tiles[T_MAP].sub,
+			      sizeof(S.tiles[T_MAP].sub));
 }
 
 void read_recent(void)

@@ -451,6 +451,21 @@ int xi_chat_input(char *out, size_t n)
 	return (int)len;
 }
 
+size_t xi_chat_unconfirmed(char *out, size_t n)
+{
+	uint32_t m = xi_chat_typing() ? chat_manager() : 0;
+	uint32_t len = m ? rd32(m + 0x7E30 + 0xE40) : 0;
+
+	if (!n)
+		return 0;
+	if (len >= n || len > 0x100)
+		len = 0;
+	if (len)
+		memcpy(out, GUEST_PTR(m + 0x7E30 + 0xC7C), len);
+	out[len] = 0;
+	return len;
+}
+
 /* The chat line's state is 3 while it is closed, 4 or 5 while typing in it. */
 int xi_chat_input_open(void)
 {

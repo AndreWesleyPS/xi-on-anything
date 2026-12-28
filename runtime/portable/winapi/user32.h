@@ -87,6 +87,27 @@ extern int (*user32_key_filter)(int scancode, int down);
  * binds, DirectInput and window messages; 1 consumes it.
  */
 extern int (*user32_game_event_hook)(const void *sdl_event);
+/*
+ * Set by host64 when the game is in Japanese: typed UTF-8 to the game's
+ * Shift-JIS (res_sjis). With it the game sees an input method (IMM32), and
+ * takes and draws Japanese text its own way.
+ */
+extern size_t (*user32_sjis_hook)(const char *utf8, char *out, size_t cap);
+/*
+ * Set along with it: the letters the player typed and has not confirmed
+ * (xi_chat_unconfirmed). The game drops them when an input method's text
+ * arrives, so they are given back in front of that text.
+ */
+extern size_t (*user32_unconfirmed_hook)(char *out, size_t cap);
+#if !defined(FFXI_MOBILE) && !defined(FFXI_UWP) && !defined(FFXI_WII) && \
+	!defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+#define USER32_TEXT_INPUT /* a desktop, with a keyboard and SDL3 itself */
+/*
+ * Turns the window's text input on or off, if it is not already. Text being
+ * composed, or typed but not yet taken by the game, is dropped.
+ */
+void user32_text_input(uint32_t hwnd, int on);
+#endif
 /* Set by the addon host: runs once when the player quits (the window closing), before the process
  * ends. */
 extern void (*user32_quit_hook)(void);

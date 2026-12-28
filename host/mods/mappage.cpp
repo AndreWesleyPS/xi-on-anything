@@ -306,17 +306,11 @@ void read_head(void)
 {
 	uint32_t pm0 = xi_game_party_member(0);
 	int here = pm0 ? xi_game_rd16(pm0 + PM_ZONE) : -1, shown = mio_zone();
-	const ResZone *z = res_zone((uint32_t)(shown > 0 ? shown : here));
-	int l = xi_game_language() == 0 ? 1 : 0;
 	char raw[16];
 
-	S.area[0] = 0;
 	S.grid[0] = 0;
-	if (z)
-		snprintf(S.area, sizeof(S.area), "%s",
-			 z->name[l] && z->name[l][0] ? z->name[l] :
-			 z->name[!l]		     ? z->name[!l] :
-						       "");
+	mod_zone_name((uint32_t)(shown > 0 ? shown : here), S.area,
+		      sizeof(S.area));
 	/* where you stand means nothing on another area's map */
 	if (shown > 0 && shown != here)
 		return;

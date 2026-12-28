@@ -130,7 +130,7 @@ void job_name(int id, char *out, size_t n)
 	const ResJob *j = id > 0 ? res_job((uint32_t)id) : NULL;
 	const char *t = j ? j->name[lang()] : NULL;
 
-	snprintf(out, n, "%s", t ? t : "");
+	res_utf8(t ? t : "", (size_t)-1, out, n, 0);
 }
 
 /* --- merits and job points ----------------------------------------------- */

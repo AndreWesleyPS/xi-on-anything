@@ -2087,6 +2087,22 @@ static void scene_life(void)
 }
 #endif
 
+#ifdef USER32_TEXT_INPUT
+/*
+ * In Japanese, text input is on only while the player types, in the game or
+ * in an addon's window. Left on, a Japanese input method would take the
+ * movement keys as text.
+ */
+static void japanese_typing(void)
+{
+	if (user32_sjis_hook)
+		user32_text_input(d3d8_window(),
+				  xi_chat_typing() ||
+					  (g_addons_on &&
+					   xi_gui_wants_keyboard()));
+}
+#endif
+
 static void modern_life(void)
 {
 	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
@@ -2202,6 +2218,9 @@ static const struct {
 #endif
 #if defined(__EMSCRIPTEN__)
 	{ LIFE_ORDER_LATE, "web", web_life },
+#endif
+#ifdef USER32_TEXT_INPUT
+	{ LIFE_ORDER_LATE, "japanese typing", japanese_typing },
 #endif
 };
 
@@ -3507,8 +3526,11 @@ int main(int argc, char **argv)
 		const char *off = getenv("FFXI_ADDONS");
 
 		svc_init(&ss);
-		if (gamecore_language() == GAMECORE_JAPANESE)
+		if (gamecore_language() == GAMECORE_JAPANESE) {
 			res_set_default_lang(RES_LANG_JA);
+			user32_sjis_hook = res_sjis;
+			user32_unconfirmed_hook = xi_chat_unconfirmed;
+		}
 		if (!off || strcmp(off, "0")) {
 			AddonsSetup as = { fps_field, fps_request };
 
