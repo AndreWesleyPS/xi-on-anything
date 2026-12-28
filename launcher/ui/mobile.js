@@ -1088,7 +1088,7 @@ function renderGame() {
   } else if (seStopped) {
     seCard = `<div class="card"><div class="title">Finish installing from Square Enix</div>
         <div class="sub">The install stopped ${part.unpacking ? "while unpacking" : `at ${gb(part.downloaded)} of ${gb(gameDefs.download_bytes)}`}. It carries on from there.</div>
-        <div class="actions"><button class="primary" data-act="se-continue">Continue install</button><button class="secondary danger" data-act="se-discard">Discard what's downloaded</button></div></div>`;
+        <div class="actions"><button class="primary" data-act="se-continue">Continue install</button><button class="secondary danger" data-act="se-discard">${part.unpacking ? "Discard the install" : "Discard what's downloaded"}</button></div></div>`;
   }
   const free = gameDefs?.free_bytes;
   // a stopped Square Enix install shows as the Continue card, not as a card of its own
@@ -1373,8 +1373,11 @@ async function runDevice(inst, fresh) {
 async function removeInstall(inst, discard) {
   const users = usersOf(inst);
   const who = users.length ? ` ${users.map(label).join(", ")} will have no game until you choose another install for ${users.length === 1 ? "it" : "them"}.` : "";
-  const question = discard
-    ? `Discard the ${gb(gameDefs?.partial?.downloaded || 0)} downloaded so far? The install starts over next time.`
+  const part = gameDefs?.partial;
+  const question = discard && part?.unpacking
+    ? `Discard the unfinished install? Everything downloaded and unpacked so far (${gb(part.downloaded + part.unpacked)}) is deleted, and installing starts over next time.${who} Accounts, settings and addons stay.`
+    : discard
+    ? `Discard the ${gb(part?.downloaded || 0)} downloaded so far? The install starts over next time.`
     : inst.owned
       ? `Delete “${inst.name}” from this phone? It can't be undone: playing it again means installing it again.${who} Accounts, settings and addons stay.`
       : `Forget “${inst.name}”? Its folder stays where it is.${who}`;
@@ -1385,7 +1388,7 @@ async function removeInstall(inst, discard) {
     await save();
     return render();
   }
-  busy(discard ? "Discarding the download" : `Deleting ${inst.name}`, "");
+  busy(discard ? (part?.unpacking ? "Discarding the install" : "Discarding the download") : `Deleting ${inst.name}`, "");
   try {
     const freed = await invoke("install_remove", { id: inst.id });
     cfg.installs = cfg.installs.filter((i) => i.id !== inst.id);
@@ -1490,7 +1493,7 @@ function askFolder(title, note, value, done, cancel) {
 async function askDownload() {
   const left = gameDefs ? gameDefs.download_bytes - (gameDefs.partial?.downloaded || 0) : 0;
   const free = gameDefs?.free_bytes;
-  if (free != null && gameDefs && free < gameDefs.needed_bytes - (gameDefs.partial?.downloaded || 0))
+  if (free != null && gameDefs && free < gameDefs.needed_bytes)
     return oops(`Not enough room: the install needs ${gb(gameDefs.needed_bytes)} free and this phone has ${gb(free)}.`), false;
   if (left > 0 && !(await ask(`Download ${gb(left)} from Square Enix? It's large: use Wi-Fi. It goes on with the app in the background.`, "Download", false))) return false;
   installGame(null);
