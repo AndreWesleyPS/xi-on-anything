@@ -122,6 +122,7 @@
 #if defined(__linux__) || defined(__APPLE__)
 #define POL_LINK 1 /* --pol-status link */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -864,14 +865,41 @@ static void pol_link_line(const char *line)
 	plat_atomic_cas32(&g_pol_link_busy, 1, 0);
 }
 
+/*
+ * Hands each line from fd to host_pol_answer until it closes. Not with
+ * fgets: a stdio read that waits keeps its stream locked, and
+ * fflush(NULL) and exit() wait for that lock, so the game could not end.
+ */
+static void pol_req_read(int fd)
+{
+	static char buf[2 * POL_REQ_MAX + 128];
+	size_t have = 0;
+	char *end;
+
+	for (;;) {
+		ssize_t n = read(fd, buf + have, sizeof(buf) - 1 - have);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return;
+		have += (size_t)n;
+		buf[have] = 0;
+		while ((end = memchr(buf, '\n', have))) {
+			*end++ = 0;
+			host_pol_answer(buf);
+			have -= (size_t)(end - buf);
+			memmove(buf, end, have + 1);
+		}
+		if (have == sizeof(buf) - 1)
+			have = 0; /* longer than any answer */
+	}
+}
+
 static void pol_link_reader(void *arg)
 {
-	FILE *f = fdopen(g_pol_link, "r");
-	static char line[2 * POL_REQ_MAX + 128];
-
 	(void)arg;
-	while (f && fgets(line, sizeof(line), f))
-		host_pol_answer(line);
+	pol_req_read(g_pol_link);
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
 		plat_atomic_cas32(&g_pol_req[i].state, 1, 2);
@@ -913,10 +941,14 @@ static int pol_link_open(void)
 static void pol_req_stdio_reader(void *arg)
 {
 	(void)arg;
+#ifdef POL_LINK
+	pol_req_read(STDIN_FILENO);
+#else
 	static char line[2 * POL_REQ_MAX + 128];
 
 	while (fgets(line, sizeof(line), stdin))
 		host_pol_answer(line);
+#endif
 	/* The launcher is gone. Fail what waits now, not at the timeout. */
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
