@@ -266,7 +266,7 @@ enum State { PEEK = 1, FULL = 2 };
 
 enum {
 	NLINES = 400,
-	LINE_MAX = 320,
+	XI_LINE_MAX = 320,
 	PEEK_LINES = 3,
 	KEYS_LINES = 4, /* with the keyboard up */
 };
@@ -299,7 +299,7 @@ struct Line {
 	uint64_t when;
 	char stamp[6]; /* the local time it came, "21:02" */
 	int who; /* bytes of the sender's part, as "Name :", or 0 */
-	char text[LINE_MAX];
+	char text[XI_LINE_MAX];
 };
 
 /* The line menu's rows: the game's charlnk menu, without Cancel Request. */
@@ -384,7 +384,7 @@ struct St {
 	int tab = T_ALL;
 	int say = S_SAY;
 	char tell_to[32] = ""; /* the last who sent us a tell */
-	char tell_text[LINE_MAX] = "";
+	char tell_text[XI_LINE_MAX] = "";
 	uint64_t tell_when = 0;
 	/* the input line opens, then takes the channel's command or slash */
 	int typing_wait = 0;
@@ -415,7 +415,7 @@ struct St {
 	int ask = -1;
 	uint32_t menu_seq = 0;
 	char name[17] = "";
-	char menu_text[LINE_MAX] = "";
+	char menu_text[XI_LINE_MAX] = "";
 	float menu_x = 0, menu_y = 0; /* where the line was held */
 	char cfg[1100] = "";
 	bool fake = false; /* XI_MODS_FAKE_CHAT: sample lines still to add */
@@ -1066,7 +1066,7 @@ float draw_lines(ImDrawList *dl, ImVec2 a, ImVec2 b, int tab, int max,
 {
 	ImFont *f = mod_font(0);
 	float size = P(FONT), wrap = b.x - a.x, y = b.y + skip;
-	char buf[LINE_MAX + 8];
+	char buf[XI_LINE_MAX + 8];
 	int shown = 0;
 
 	for (int n = 0; n < S.count && shown < max && y > a.y; ++n) {
@@ -1133,7 +1133,7 @@ float draw_peek(ImDrawList *dl, uint64_t now)
 	ImFont *f = mod_font(0), *bf = mod_font(1);
 	float size = P(PEEK_FONT), wrap = P(PEEK_W), x = P(MARGIN);
 	float y = P(MARGIN), h = 0, alpha[PEEK_LINES];
-	char buf[PEEK_LINES][LINE_MAX + 8];
+	char buf[PEEK_LINES][XI_LINE_MAX + 8];
 	Rich r[PEEK_LINES];
 	int n = 0;
 
@@ -1408,7 +1408,7 @@ void draw_input(ImDrawList *dl, float l, float r, float y, bool typing)
 {
 	ImFont *bf = mod_font(1);
 	float size = P(13), h = P(INPUT_H);
-	char pill[48], typed[LINE_MAX], shown[LINE_MAX];
+	char pill[48], typed[XI_LINE_MAX], shown[XI_LINE_MAX];
 	const char *rest = "";
 
 	if (typing) {
@@ -1629,7 +1629,7 @@ void draw_full(ImDrawList *dl, float w, float h)
  */
 void switch_channel(int say)
 {
-	char typed[LINE_MAX], line[LINE_MAX], cmd[64], to[32];
+	char typed[XI_LINE_MAX], line[XI_LINE_MAX], cmd[64], to[32];
 	const char *rest;
 
 	xi_chat_input(typed, sizeof(typed));
@@ -1892,7 +1892,7 @@ void on(int on)
  */
 void follow_typed(void)
 {
-	char typed[LINE_MAX], line[LINE_MAX], to[32] = "", to2[32];
+	char typed[XI_LINE_MAX], line[XI_LINE_MAX], to[32] = "", to2[32];
 	const char *rest, *rest2;
 	int say;
 

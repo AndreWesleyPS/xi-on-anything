@@ -106,7 +106,7 @@ enum {
 	Q_KICK = 0x36,
 };
 
-enum { NITEMS = 48, NMEM = 128, NHELP = 24, NAME_MAX = 19 };
+enum { NITEMS = 48, NMEM = 128, NHELP = 24, XI_NAME_MAX = 19 };
 
 /* points */
 const float PAD = 10, MEM_H = 44, KEY_H = 44, GAP = 6, FOOT_H = 56,
@@ -165,7 +165,7 @@ struct Fake {
 
 struct Naming {
 	bool on;
-	char name[NAME_MAX + 1];
+	char name[XI_NAME_MAX + 1];
 	bool upper;
 	int rgb[3];
 };
@@ -895,7 +895,7 @@ void tap_letter(int i)
 		if (n)
 			nm->name[n - 1] = 0;
 		nm->upper = n <= 1;
-	} else if (i >= 0 && i < LETTERS && n < NAME_MAX) {
+	} else if (i >= 0 && i < LETTERS && n < XI_NAME_MAX) {
 		nm->name[n] = (char)((nm->upper ? 'A' : 'a') + i);
 		nm->name[n + 1] = 0;
 		nm->upper = false;
@@ -1061,11 +1061,10 @@ void naming(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		float kx = x + (float)(i % PER_ROW) * (kw + P(GAP));
 		float ky = y + (float)(i / PER_ROW) * (P(LETTER_H) + P(GAP));
 
-		menu_list_body_key(&S.list, dl, B_LETTER * 1000 + i, -1,
-				   ImVec2(kx, ky),
-				   ImVec2(kx + kw, ky + P(LETTER_H)),
-				   letters[i], false,
-				   i < LETTERS && strlen(nm->name) >= NAME_MAX);
+		menu_list_body_key(
+			&S.list, dl, B_LETTER * 1000 + i, -1, ImVec2(kx, ky),
+			ImVec2(kx + kw, ky + P(LETTER_H)), letters[i], false,
+			i < LETTERS && strlen(nm->name) >= XI_NAME_MAX);
 	}
 	/* the color: - and + on each of R, G, B */
 	cx = x + lw + P(16);
