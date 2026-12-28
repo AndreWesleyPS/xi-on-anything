@@ -21229,6 +21229,58 @@ static int dev_has(VkPhysicalDevice d, const char *name)
 	return has;
 }
 
+/*
+ * Vulkan 1.4.370 dropped the portability subset. Older layers require it
+ * when advertised. The validation layer can differ from the build headers.
+ */
+static uint32_t portability_spec(const char *layer)
+{
+	uint32_t n = 0, version = VK_HEADER_VERSION_COMPLETE;
+	VkLayerProperties *props;
+
+	if (!layer ||
+	    vkEnumerateInstanceLayerProperties(&n, NULL) != VK_SUCCESS || !n)
+		return version;
+	props = calloc(n, sizeof(*props));
+	if (!props)
+		return version;
+	if (vkEnumerateInstanceLayerProperties(&n, props) == VK_SUCCESS) {
+		for (uint32_t i = 0; i < n; ++i) {
+			if (!strcmp(props[i].layerName, layer)) {
+				version = props[i].specVersion;
+				break;
+			}
+		}
+	}
+	free(props);
+	return version;
+}
+
+/*
+ * VkPhysicalDevicePortabilitySubsetFeaturesKHR is missing from newer
+ * headers. Older drivers write the full structure when queried.
+ */
+#define PORTABILITY_FEATURES_KHR ((VkStructureType)1000163000)
+struct portability_features {
+	VkStructureType sType;
+	void *pNext;
+	VkBool32 constantAlphaColorBlendFactors;
+	VkBool32 events;
+	VkBool32 imageViewFormatReinterpretation;
+	VkBool32 imageViewFormatSwizzle;
+	VkBool32 imageView2DOn3DImage;
+	VkBool32 multisampleArrayImage;
+	VkBool32 mutableComparisonSamplers;
+	VkBool32 pointPolygons;
+	VkBool32 samplerMipLodBias;
+	VkBool32 separateStencilMaskRef;
+	VkBool32 shaderSampleRateInterpolationFunctions;
+	VkBool32 tessellationIsolines;
+	VkBool32 tessellationPointMode;
+	VkBool32 triangleFans;
+	VkBool32 vertexAttributeAccessBeyondStride;
+};
+
 /* Whether the loader lists instance extension name. */
 static int inst_has(const char *name)
 {
@@ -21477,8 +21529,16 @@ int gfx_init(void *window, int vsync)
 	VkPhysicalDeviceFeatures2 have2 = {
 		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
 	};
+	const char *layer = ici.enabledLayerCount ? layers[0] : NULL;
+	int subset = dev_has(g_phys, "VK_KHR_portability_subset") &&
+		     portability_spec(layer) <
+			     VK_MAKE_API_VERSION(0, 1, 4, 370);
+	struct portability_features have_port = { PORTABILITY_FEATURES_KHR };
+
 	have2.pNext = &have12;
 	have12.pNext = &have_as, have_as.pNext = &have_rq;
+	if (subset)
+		have_rq.pNext = &have_port;
 	vkGetPhysicalDeviceFeatures2(g_phys, &have2);
 	/*
 	 * Ray tracing (rt_capture): ray queries over acceleration structures,
@@ -21621,9 +21681,17 @@ int gfx_init(void *window, int vsync)
 	qi.pQueuePriorities = &prio;
 	const char *dext[8] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 	uint32_t ndext = 1;
-	/* a driver over another API must have its limits enabled */
-	if (dev_has(g_phys, "VK_KHR_portability_subset"))
+	struct portability_features en_port = { PORTABILITY_FEATURES_KHR };
+
+	if (subset) {
 		dext[ndext++] = "VK_KHR_portability_subset";
+		en_port.imageViewFormatSwizzle =
+			have_port.imageViewFormatSwizzle;
+		en_port.mutableComparisonSamplers =
+			have_port.mutableComparisonSamplers;
+		en_port.pNext = en2.pNext;
+		en2.pNext = &en_port;
+	}
 	if (g_surface)
 		dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 	g_has_timing &= g_surface != VK_NULL_HANDLE;
