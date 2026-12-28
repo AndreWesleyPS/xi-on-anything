@@ -6,8 +6,13 @@
  * and text objects show CJK text whatever font they use. gdifont_ffi.c takes
  * the same fonts for its own text.
  *
- * A font is read when the first character that needs it is drawn. A player
- * with no CJK text never loads one.
+ * stb_truetype cannot read every system's fonts: iOS's Chinese one and the
+ * variable Noto Sans CJK of Fedora and some Android phones have outlines it
+ * does not know. The font the host carries (tools/make_cjk_font.py) comes last
+ * and covers those.
+ *
+ * The fonts are looked for when the first CJK character is drawn. A player
+ * with no CJK text never opens one.
  */
 #include <stdio.h>
 #include <string.h>
@@ -27,19 +32,30 @@ extern "C" {
 
 #include <SDL3/SDL.h>
 
-#if !defined(__APPLE__) && !defined(_WIN32)
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 /* --- the fonts ------------------------------------------------------------ */
 
 enum Lang { JAPANESE, SIMPLIFIED, TRADITIONAL, KOREAN, ANY };
 
-struct CjkFont {
+struct CjkFile {
 	std::string path;
+	const uint8_t *data; /* NULL when it can't be read */
+	size_t size;
+};
+
+struct CjkFont {
+	const uint8_t *data;
+	size_t size;
 	int index;
-	int tried;
-	std::vector<uint8_t> data;
+	float em_factor; /* ascent to descent, over the em */
 };
 
 /*
@@ -50,10 +66,13 @@ static const struct {
 	Lang lang;
 	const char *path;
 	int index;
+	const char *face; /* its PostScript name, where index varies */
 } SYSTEM_FONTS[] = {
 #if defined(__APPLE__)
 	{ JAPANESE, "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0 },
-	{ JAPANESE, "/System/Library/Fonts/Core/HiraginoKakuGothic.ttc", 0 },
+	/* iOS: every weight in one file, the thinnest first */
+	{ JAPANESE, "/System/Library/Fonts/Core/HiraginoKakuGothic.ttc", 0,
+	  "HiraginoSans-W4" },
 	{ SIMPLIFIED, "/System/Library/Fonts/Hiragino Sans GB.ttc", 0 },
 	{ SIMPLIFIED, "/System/Library/Fonts/LanguageSupport/PingFang.ttc", 0 },
 	{ TRADITIONAL, "/System/Library/Fonts/STHeiti Light.ttc", 0 },
@@ -80,15 +99,78 @@ static const struct {
 
 static std::vector<CjkFont> g_cjk;
 
-static void add_font(const std::string &path, int index)
+/*
+ * Maps the file into memory. These files are up to 60 MB, and only the parts
+ * the drawn characters use are read from disk.
+ */
+static const uint8_t *map_file(const char *path, size_t *size)
 {
 	PlatStat st;
-	if (!plat_stat(path.c_str(), &st))
+	if (!plat_stat(path, &st) || st.is_dir || !st.size)
+		return NULL;
+	*size = (size_t)st.size;
+	void *p = NULL;
+#if defined(_WIN32)
+	HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+			       OPEN_EXISTING, 0, NULL);
+	if (f == INVALID_HANDLE_VALUE)
+		return NULL;
+	HANDLE m = CreateFileMappingA(f, NULL, PAGE_READONLY, 0, 0, NULL);
+	if (m) {
+		p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+		CloseHandle(m);
+	}
+	CloseHandle(f);
+#else
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	p = mmap(NULL, *size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED)
+		p = NULL;
+#endif
+	return (const uint8_t *)p;
+}
+
+/* Adds the font if stb_truetype can read it and it has CJK characters. */
+static int add_data(const uint8_t *data, size_t size, int index)
+{
+	const uint32_t ideograph = 0x4E00, hangul = 0xAC00;
+	float em;
+	if (!xi_font_has(data, index, ideograph, &em) &&
+	    !xi_font_has(data, index, hangul, &em))
+		return 0;
+	g_cjk.push_back({ data, size, index, em });
+	return 1;
+}
+
+static void add_font(const std::string &path, int index, const char *face)
+{
+	static std::vector<CjkFile> files;
+	const CjkFile *file = NULL;
+	for (auto &f : files)
+		if (f.path == path)
+			file = &f;
+	if (!file) {
+		size_t size = 0;
+		const uint8_t *data = map_file(path.c_str(), &size);
+		files.push_back({ path, data, size });
+		file = &files.back();
+	}
+	if (!file->data)
 		return;
+	if (face) {
+		int named = xi_font_face(file->data, face);
+		if (named >= 0)
+			index = named;
+	}
 	for (auto &f : g_cjk)
-		if (f.path == path && f.index == index)
+		if (f.data == file->data && f.index == index)
 			return;
-	g_cjk.push_back({ path, index, 0, {} });
+	int ok = add_data(file->data, file->size, index);
+	xi_log_once(path.c_str(), "CJK text: %s%s", path.c_str(),
+		    ok ? "" : " can't be used");
 }
 
 #if !defined(__APPLE__) && !defined(_WIN32)
@@ -131,7 +213,7 @@ static void add_fontconfig(const char *pattern)
 	get_int(found, "index", 0, &index);
 	/* The upper half of index names a variable font's instance. */
 	if (get_string(found, "file", 0, &file) == 0 && file)
-		add_font((const char *)file, index & 0xFFFF);
+		add_font((const char *)file, index & 0xFFFF, NULL);
 	destroy(found);
 }
 #endif
@@ -172,25 +254,31 @@ static void find_fonts(void)
 	done = 1;
 	/* The player's own choice. */
 	for (const char *ext : { ".ttf", ".otf", ".ttc" })
-		add_font(std::string(xi_data_dir()) + "fonts/cjk" + ext, 0);
+		add_font(std::string(xi_data_dir()) + "fonts/cjk" + ext, 0,
+			 NULL);
 	for (Lang lang : languages()) {
 #if !defined(__APPLE__) && !defined(_WIN32)
-		static const char *const PATTERNS[] = { "sans:lang=ja",
-							"sans:lang=zh-cn",
-							"sans:lang=zh-tw",
-							"sans:lang=ko" };
+		/*
+		 * Noto by name first: where fontconfig has no rules for it
+		 * (Arch), any language gets the Korean face.
+		 */
+		static const char *const PATTERNS[] = {
+			"Noto Sans CJK JP,sans:lang=ja",
+			"Noto Sans CJK SC,sans:lang=zh-cn",
+			"Noto Sans CJK TC,sans:lang=zh-tw",
+			"Noto Sans CJK KR,sans:lang=ko"
+		};
 		if (lang != ANY)
 			add_fontconfig(PATTERNS[lang]);
 #endif
 		for (auto &f : SYSTEM_FONTS)
 			if (f.path && f.lang == lang)
-				add_font(f.path, f.index);
+				add_font(f.path, f.index, f.face);
 	}
-	if (g_cjk.empty())
-		xi_log_once("cjk none",
-			    "no Chinese, Japanese or Korean font found: put "
-			    "one in %sfonts/ as cjk.ttf, cjk.otf or cjk.ttc",
-			    xi_data_dir());
+	size_t size;
+	const char *own = xi_embedded("font/NotoSansCJKsc-Subset", &size);
+	if (own)
+		add_data((const uint8_t *)own, size, 0);
 }
 
 extern "C" int xi_cjk_char(uint32_t c)
@@ -217,24 +305,8 @@ extern "C" int xi_cjk_font(int i, const uint8_t **data, int *index)
 	find_fonts();
 	if (i < 0 || i >= (int)g_cjk.size())
 		return 0;
-	CjkFont &f = g_cjk[i];
-	if (!f.tried) {
-		f.tried = 1;
-		FILE *fp = fopen(f.path.c_str(), "rb");
-		if (fp) {
-			fseek(fp, 0, SEEK_END);
-			long n = ftell(fp);
-			fseek(fp, 0, SEEK_SET);
-			f.data.resize(n > 0 ? (size_t)n : 0);
-			if (fread(f.data.data(), 1, f.data.size(), fp) !=
-			    f.data.size())
-				f.data.clear();
-			fclose(fp);
-		}
-		xi_log_once(f.path.c_str(), "CJK text: %s%s", f.path.c_str(),
-			    f.data.empty() ? " can't be read" : "");
-	}
-	*data = f.data.empty() ? NULL : f.data.data();
+	const CjkFont &f = g_cjk[i];
+	*data = f.data;
 	*index = f.index;
 	return 1;
 }
@@ -294,16 +366,14 @@ static ImFontConfig *source_for(ImFontAtlas *atlas, ImFontConfig *src,
 			f.cfg.FontLoader = stb();
 			f.cfg.FontLoaderData = NULL;
 			f.cfg.FontData = (void *)data;
-			f.cfg.FontDataSize = (int)g_cjk[i].data.size();
+			f.cfg.FontDataSize = (int)g_cjk[i].size;
 			f.cfg.FontDataOwnedByAtlas = false;
 			f.cfg.FontNo = (ImU32)index;
 			/* A negative size is the em's already. */
 			if (f.cfg.SizePixels > 0)
 				f.cfg.SizePixels *=
-					EM_OF_LINE *
-					xi_font_em_factor(
-						g_cjk[i].path.c_str());
-			f.ok = data && stb()->FontSrcInit(atlas, &f.cfg);
+					EM_OF_LINE * g_cjk[i].em_factor;
+			f.ok = stb()->FontSrcInit(atlas, &f.cfg);
 			s->faces.push_back(f);
 		}
 		CjkSource::Face &f = s->faces[i];
