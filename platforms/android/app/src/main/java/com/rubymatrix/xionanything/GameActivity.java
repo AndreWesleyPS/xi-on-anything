@@ -27,7 +27,6 @@ import android.os.Bundle;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -91,14 +90,26 @@ public final class GameActivity extends SDLActivity {
                             .build());
                 return insets;
             }
-
-            /* SDL zeroes the insets when it goes full screen, so ask for them again. */
-            @Override
-            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-                super.surfaceChanged(holder, format, width, height);
-                requestApplyInsets();
-            }
         };
+    }
+
+    /* SDL zeroes the insets each time it is told to go full screen, which is whenever the game changes
+     * size. Skip that when it is full screen already, and ask for the insets again after the first. */
+    @Override
+    protected boolean sendCommand(int command, Object data) {
+        if (command != COMMAND_CHANGE_WINDOW_STYLE)
+            return super.sendCommand(command, data);
+        if (mFullscreenModeActive && Integer.valueOf(1).equals(data))
+            return true;
+        boolean sent = super.sendCommand(command, data);
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (mSurface != null)
+                    mSurface.requestApplyInsets();
+            }
+        });
+        return sent;
     }
 
     /* The game's native state cannot start over in the same process, and Android keeps a finished

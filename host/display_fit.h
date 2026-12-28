@@ -14,6 +14,7 @@ typedef struct DisplayIn {
 	float ui_points; /* points per interface pixel the player wants */
 	double max_pixels; /* the back buffer's budget */
 	float ui_scale; /* buffer pixels per UI pixel; 0 for the fit */
+	int px_w, px_h; /* the window, in pixels; 0 when not known */
 } DisplayIn;
 
 typedef struct DisplayOut {
