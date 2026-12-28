@@ -1532,6 +1532,72 @@ static void test_scene_sun_sharp(void)
 }
 
 /*
+ * The gap at column 75 and the nearer post at 85 are each one pixel
+ * wide. Both fall between fog rays at either quality. The gap should
+ * show just the green shafts. The blue post should take some red fog.
+ */
+static void test_scene_fog_volume(void)
+{
+	GfxShadowFrame sh = { .size = 64,
+			      .ncascades = 1,
+			      .dir = { 0, -1, 0, 1 },
+			      .strength = 1,
+			      .c = { { .radius = 100, .valid = 1 } } };
+	GfxScene sc = { .fog = { 0, 30, 1 },
+			.fogcolor = { 1, 0, 0 },
+			.sun_color = { 0, 1, 0 },
+			.sun_dir = { 0, -1, 0, 1 } };
+	float wall[4][3] = { { -64, 64, 64 },
+			     { 11, 64, 64 },
+			     { -64, -64, 64 },
+			     { 11, -64, 64 } };
+	float pier[4][3] = {
+		{ 12, 64, 64 }, { 18, 64, 64 }, { 12, -64, 64 }, { 18, -64, 64 }
+	};
+	float post[4][3] = { { 5.25f, 16, 16 },
+			     { 5.5f, 16, 16 },
+			     { 5.25f, -16, 16 },
+			     { 5.5f, -16, 16 } };
+	float aa = gfx_fx_get("aa");
+
+	fx_only(NULL, 0);
+	gfx_fx_set("aa", 0);
+	gfx_fx_set("fog_modern", 1);
+	gfx_fx_set("post_shafts", 1);
+	identity(sc.view);
+	memcpy(sc.vp, SVP, sizeof(SVP));
+	for (int q = 1; q <= 2; ++q) {
+		gfx_fx_set("shafts_q", q);
+		/* Switch from shafts alone, then use one frame of history. */
+		for (int frame = 0; frame < 3; ++frame) {
+			gfx_fx_set("fog_volume", frame != 0);
+			scene_begin(1, 0xFF000000u);
+			memcpy(sc.proj, g_sproj, sizeof(g_sproj));
+			gfx_shadow_begin(&sh);
+			scene_quad(wall, 0xFF0000FFu);
+			scene_quad(pier, 0xFF0000FFu);
+			scene_quad(post, 0xFF0000FFu);
+			gfx_scene_done(g_srt, &sc);
+			gfx_tex_read(g_srt, 0, 0, g_spx, SS * 4);
+			CHECK(spx(75, 64, 16) < 5 && spx(75, 64, 8) > 5,
+			      "fog %d frame %d leaked into the gap %#x", q,
+			      frame, g_spx[64 * SS + 75]);
+			CHECK(spx(81, 64, 0) < 30 && spx(81, 64, 16) > 130,
+			      "fog %d frame %d missed the pier %#x", q, frame,
+			      g_spx[64 * SS + 81]);
+			CHECK(spx(85, 64, 0) > 30 && spx(85, 64, 0) < 60,
+			      "fog %d frame %d missed the post %#x", q, frame,
+			      g_spx[64 * SS + 85]);
+			gfx_present(NULL);
+		}
+	}
+	gfx_shadow_begin(NULL);
+	gfx_fx_set("post_shafts", 0);
+	gfx_fx_set("fog_modern", 0);
+	gfx_fx_set("aa", aa);
+}
+
+/*
  * The scene filter. A 1024x1024 scene of 8-pixel stripes drawn at 32x32 onto
  * a large target (512x512, as the world onto the back buffer) is gray. One
  * bilinear sample per pixel would be white (every pixel lands on a white
@@ -2012,6 +2078,8 @@ static void test_scene_effects(void)
 	test_scene_temporal();
 	test_scene_sun_hard();
 	test_scene_sun_sharp();
+	if (gfx_window_flags() & SDL_WINDOW_VULKAN)
+		test_scene_fog_volume();
 	test_scene_water();
 	test_scene_gi();
 	test_scene_rt();
