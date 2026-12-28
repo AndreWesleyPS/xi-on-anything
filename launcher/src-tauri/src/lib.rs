@@ -448,8 +448,7 @@ struct GameFilesDefaults {
     game: String,
     download_dir: String,
     download_bytes: u64,
-    /// the room an install from Square Enix takes at its peak: the set and the game together, or
-    /// on a phone (which drops the set as it unpacks it) the game and about one volume more
+    /// the free room an install from Square Enix still takes, past what a stopped one left
     needed_bytes: u64,
     /// free where the install goes, when that can be told
     free_bytes: Option<u64>,
@@ -460,17 +459,19 @@ struct GameFilesDefaults {
     documents: String,
 }
 
-#[tauri::command]
+// async: sizing a stopped install walks its files, too slow for the main thread
+#[tauri::command(async)]
 fn game_files_defaults() -> GameFilesDefaults {
     let root = gamefiles::default_root();
+    let partial = gamefiles::partial(&root);
     GameFilesDefaults {
         game: gamefiles::game_dir(&root).to_string_lossy().into_owned(),
         download_dir: gamefiles::default_download_dir(&root).to_string_lossy().into_owned(),
         root: root.to_string_lossy().into_owned(),
         download_bytes: gamefiles::PARTS.iter().map(|p| p.size).sum(),
-        needed_bytes: gamefiles::needed_bytes(cfg!(any(target_os = "android", target_os = "ios"))),
+        needed_bytes: gamefiles::room_left(cfg!(any(target_os = "android", target_os = "ios")), &partial),
         free_bytes: gamefiles::free_bytes(&root),
-        partial: gamefiles::partial(&root),
+        partial,
         documents: if cfg!(target_os = "ios") {
             std::env::var("HOME").map(|h| format!("{h}/Documents")).unwrap_or_default()
         } else {
