@@ -113,8 +113,8 @@ static SDL_JoystickID attach(void)
 }
 
 /*
- * With no controller, a button is recorded from the touch controls' pad. It is
- * never mapped, and a controller that connects takes over.
+ * A button is recorded from the touch controls' pad, with a controller or
+ * without. The pad is never mapped.
  */
 static void touch_pad(void)
 {
@@ -166,6 +166,19 @@ static void touch_pad(void)
 	pump();
 	expect("a controller takes over", padmap_open(), 1);
 	expect_str("its name", padmap_device(), "Handheld, Built-in");
+	/* some phones list a pad with nothing on it: touch still records */
+	padmap_listen(PADMAP_BUTTONS);
+	SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_START, true);
+	pump();
+	expect("touch beside a controller", padmap_poll(), 1);
+	expect("touch: Start", padmap_button(), SDL_GAMEPAD_BUTTON_START);
+	pump();
+	padmap_poll();
+	expect("touch: still down, still held", held, 1);
+	SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_START, false);
+	pump();
+	padmap_poll();
+	expect("touch: let go again", held, 0);
 	padmap_close();
 	SDL_CloseGamepad(gp);
 	SDL_CloseJoystick(pad);

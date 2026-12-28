@@ -154,7 +154,7 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
 - **Controller sticks:** Config > Gamepad's Sticks rows say which of the controller's own axes each
   stick axis is (`host/padmap.c`), for a controller SDL reads wrong (a handheld's built-in sticks).
   - Select a row and push that stick right or down, or pick the axis with left and right. Back
-    cancels. Button rows record the next button pressed, on the touch controls with no controller.
+    cancels. Button rows record the next button pressed, on the controller or the touch controls.
   - The game ignores the controller while a row records.
   - The result is an SDL gamepad mapping, applied at once and kept in `gamepads.txt` in the data
     folder.

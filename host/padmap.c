@@ -12,6 +12,7 @@ enum {
 	MAX_AXES = 16,
 	MAX_BUTTONS = 64,
 	MAX_HATS = 4,
+	MAX_PADS = 8,
 	MAX_EXTRA = 24,
 	PUSHED = 16384, /* half its travel: pushed */
 	AT_REST = 8192, /* back within this counts as released */
@@ -228,7 +229,6 @@ int padmap_mapping(char *out, int n)
 static char g_path[1100];
 static SDL_Joystick *g_js;
 static SDL_JoystickID g_id;
-static int g_touch; /* it is the touch controls' pad */
 static char g_name[128], g_guid[40];
 /* other fields (guide, misc1, platform...) */
 static char g_extra[MAX_EXTRA][48];
@@ -237,8 +237,12 @@ static int g_listen = -1, g_releasing;
 static Uint64 g_t0;
 static Sint16 g_base[MAX_AXES];
 static Uint8 g_seen_up[MAX_BUTTONS], g_hat_seen_centred[MAX_HATS];
-static Uint8 g_pad_up[SDL_GAMEPAD_BUTTON_COUNT +
-		      2]; /* PADMAP_BUTTONS: seen released, triggers last */
+/* PADMAP_BUTTONS: each pad's buttons seen released, triggers last */
+static struct {
+	SDL_JoystickID id;
+	Uint32 up;
+} g_pads[MAX_PADS];
+static int g_any_pad; /* recording, or letting go of, PADMAP_BUTTONS */
 static int g_pad_got = -1;
 static int g_wanted; /* page open: padmap_poll picks up new controllers */
 static Uint64 g_retry_at; /* when to look for one again */
@@ -363,7 +367,7 @@ static void take(int c)
 
 void padmap_set(int c, int choice)
 {
-	if (c < 0 || c >= PADMAP_NCTL || !g_js || g_touch)
+	if (c < 0 || c >= PADMAP_NCTL || !g_js)
 		return;
 	choice_value(padmap_is_axis(c), choice, g_val[c]);
 	take(c);
@@ -391,6 +395,34 @@ void padmap_init(const char *data_dir)
 
 /* ---- the controller ---- */
 
+int padmap_open(void)
+{
+	g_wanted = 1;
+	if (g_js)
+		return 1;
+	int n = 0;
+	SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+	for (int i = 0; ids && i < n && !g_js; ++i) {
+		const char *name = SDL_GetJoystickNameForID(ids[i]);
+		if (!(SDL_IsJoystickVirtual(ids[i]) && name &&
+		      !strcmp(name, "Touch controls"))) /* host/touch.c's */
+			g_js = SDL_OpenJoystick(ids[i]), g_id = ids[i];
+	}
+	SDL_free(ids);
+	if (!g_js)
+		return 0;
+	SDL_GUIDToString(SDL_GetJoystickGUID(g_js), g_guid, sizeof g_guid);
+	const char *name = SDL_GetJoystickName(g_js);
+	SDL_strlcpy(g_name, name ? name : "", sizeof g_name);
+	read_mapping();
+	return 1;
+}
+
+const char *padmap_device(void)
+{
+	return g_js ? g_name : NULL;
+}
+
 /*
  * Closes the controller. Stops any recording and lets the game read its
  * pads again.
@@ -401,59 +433,7 @@ static void drop(void)
 	input_hold_pads(0);
 	if (g_js)
 		SDL_CloseJoystick(g_js);
-	g_js = NULL, g_id = 0, g_touch = 0;
-}
-
-/* The first controller, or with touch set the touch controls' pad. */
-static SDL_JoystickID find(int touch)
-{
-	SDL_JoystickID found = 0;
-	int n = 0;
-	SDL_JoystickID *ids = SDL_GetJoysticks(&n);
-
-	for (int i = 0; ids && i < n && !found; ++i) {
-		const char *name = SDL_GetJoystickNameForID(ids[i]);
-		int ours = SDL_IsJoystickVirtual(ids[i]) && name &&
-			   !strcmp(name, "Touch controls");
-
-		if (ours == touch)
-			found = ids[i];
-	}
-	SDL_free(ids);
-	return found;
-}
-
-int padmap_open(void)
-{
-	g_wanted = 1;
-	if (g_js && !g_touch)
-		return 1;
-	SDL_JoystickID id = find(0);
-	SDL_Joystick *js = id ? SDL_OpenJoystick(id) : NULL;
-
-	if (!js) {
-		if (g_js)
-			return 0;
-		g_id = find(1);
-		g_js = g_id ? SDL_OpenJoystick(g_id) : NULL;
-		g_touch = g_js != NULL;
-		memset(g_val, 0, sizeof(g_val));
-		return 0;
-	}
-	if (g_js)
-		drop();
-	g_js = js;
-	g_id = id;
-	SDL_GUIDToString(SDL_GetJoystickGUID(g_js), g_guid, sizeof g_guid);
-	const char *name = SDL_GetJoystickName(g_js);
-	SDL_strlcpy(g_name, name ? name : "", sizeof g_name);
-	read_mapping();
-	return 1;
-}
-
-const char *padmap_device(void)
-{
-	return g_js && !g_touch ? g_name : NULL;
+	g_js = NULL, g_id = 0;
 }
 
 void padmap_close(void)
@@ -512,25 +492,78 @@ float padmap_live(int c)
 	       32767.0f;
 }
 
+/* The buttons down on a pad as bits, the triggers after the last button. */
+static Uint32 pad_down(SDL_Gamepad *gp)
+{
+	Uint32 down = 0;
+
+	for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+		if (SDL_GetGamepadButton(gp, (SDL_GamepadButton)b))
+			down |= 1u << b;
+	if (SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) >= PUSHED)
+		down |= 1u << SDL_GAMEPAD_BUTTON_COUNT;
+	if (SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) >= PUSHED)
+		down |= 1u << (SDL_GAMEPAD_BUTTON_COUNT + 1);
+	return down;
+}
+
+/*
+ * The first button pressed on any pad the game has open, or -1. Reading
+ * them all covers the touch controls, and phones that list a pad with
+ * nothing on it. held, if given, is set when any button is down.
+ */
+static int pads_pressed(int *held)
+{
+	int n = 0, got = -1;
+	SDL_JoystickID *ids = SDL_GetGamepads(&n);
+
+	for (int i = 0; ids && i < n; ++i) {
+		SDL_Gamepad *gp = SDL_GetGamepadFromID(ids[i]);
+		int k = 0;
+
+		if (!gp)
+			continue;
+		while (k < MAX_PADS && g_pads[k].id && g_pads[k].id != ids[i])
+			++k;
+		if (k == MAX_PADS)
+			continue;
+		Uint32 down = pad_down(gp);
+		Uint32 hit = down & g_pads[k].up;
+
+		g_pads[k].id = ids[i];
+		g_pads[k].up |= ~down;
+		if (held && down)
+			*held = 1;
+		for (int b = 0; got < 0 && b < SDL_GAMEPAD_BUTTON_COUNT + 2;
+		     ++b)
+			if (hit & (1u << b))
+				got = b;
+	}
+	SDL_free(ids);
+	return got;
+}
+
 void padmap_listen(int c)
 {
 	if (c < 0 && g_listen >= 0) /* stop recording */
 		g_listen = -1, input_hold_pads(0);
-	if (c < 0 || (c >= PADMAP_NCTL && c != PADMAP_BUTTONS) || !g_js ||
-	    (g_touch && c != PADMAP_BUTTONS))
+	if (c < 0 || (c >= PADMAP_NCTL && c != PADMAP_BUTTONS))
+		return;
+	if (!g_js && c != PADMAP_BUTTONS)
 		return;
 	SDL_UpdateJoysticks();
 	g_releasing = 0, g_pad_got = -1;
-	SDL_Gamepad *gp = SDL_GetGamepadFromID(g_id);
-	for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
-		g_pad_up[b] = !gp ||
-			      !SDL_GetGamepadButton(gp, (SDL_GamepadButton)b);
-	g_pad_up[SDL_GAMEPAD_BUTTON_COUNT] =
-		!gp ||
-		SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) < PUSHED;
-	g_pad_up[SDL_GAMEPAD_BUTTON_COUNT + 1] =
-		!gp ||
-		SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) < PUSHED;
+	g_any_pad = c == PADMAP_BUTTONS;
+	if (g_any_pad) {
+		memset(g_pads, 0, sizeof(g_pads));
+		pads_pressed(NULL);
+		if (!g_pads[0].id) /* no pad at all */
+			return;
+		g_listen = c;
+		g_t0 = SDL_GetTicks();
+		input_hold_pads(1);
+		return;
+	}
 	int na = SDL_GetNumJoystickAxes(g_js),
 	    nb = SDL_GetNumJoystickButtons(g_js),
 	    nh = SDL_GetNumJoystickHats(g_js);
@@ -552,6 +585,12 @@ void padmap_listen(int c)
 /* 1 when buttons are up, hats centred and axes back near their start. */
 static int let_go(void)
 {
+	if (g_any_pad) {
+		int held = 0;
+
+		pads_pressed(&held);
+		return !held;
+	}
 	int na = SDL_GetNumJoystickAxes(g_js),
 	    nb = SDL_GetNumJoystickButtons(g_js),
 	    nh = SDL_GetNumJoystickHats(g_js);
@@ -572,24 +611,8 @@ static int record(int c)
 {
 	/* next button pressed, as SDL maps it */
 	if (c == PADMAP_BUTTONS) {
-		SDL_Gamepad *gp = SDL_GetGamepadFromID(g_id);
-		for (int b = 0; gp && b < SDL_GAMEPAD_BUTTON_COUNT + 2; ++b) {
-			int down =
-				b < SDL_GAMEPAD_BUTTON_COUNT ?
-					SDL_GetGamepadButton(
-						gp, (SDL_GamepadButton)b) :
-					SDL_GetGamepadAxis(
-						gp,
-						b == SDL_GAMEPAD_BUTTON_COUNT ?
-							SDL_GAMEPAD_AXIS_LEFT_TRIGGER :
-							SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) >=
-						PUSHED;
-			if (!down)
-				g_pad_up[b] = 1;
-			else if (g_pad_up[b])
-				return g_pad_got = b, 1;
-		}
-		return 0;
+		g_pad_got = pads_pressed(NULL);
+		return g_pad_got >= 0;
 	}
 	int na = SDL_GetNumJoystickAxes(g_js),
 	    nb = SDL_GetNumJoystickButtons(g_js),
@@ -652,14 +675,16 @@ int padmap_poll(void)
 		fprintf(stderr, "[padmap] %s disconnected\n", g_name);
 		drop();
 	}
-	if ((!g_js || (g_touch && g_listen < 0 && !g_releasing)) && g_wanted &&
-	    SDL_GetTicks() >= g_retry_at) {
-		g_retry_at = SDL_GetTicks() + 1000;
-		if (padmap_open())
-			fprintf(stderr, "[padmap] %s connected\n", g_name);
+	if (!g_js) {
+		if (g_wanted && SDL_GetTicks() >= g_retry_at) {
+			g_retry_at = SDL_GetTicks() + 1000;
+			if (padmap_open())
+				fprintf(stderr, "[padmap] %s connected\n",
+					g_name);
+		}
+		if (!g_any_pad)
+			return 0;
 	}
-	if (!g_js)
-		return 0;
 	if (g_listen < 0 && !g_releasing)
 		return 0;
 	SDL_UpdateJoysticks();

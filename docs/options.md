@@ -236,8 +236,7 @@ and the next button pressed on the controller (a trigger too) is that function's
 Backspace or Delete clears the row to None. The game ignores the controller while a row listens.
 Left and right still step through the list, and the buttons passed on the way stay where they were.
 
-With no controller on iOS and Android, a button row listens to the touch controls instead. Sticks rows
-need a controller.
+On iOS and Android a button row also listens to the touch controls. Sticks rows need a controller.
 
 Sticks is not the game's map but the controller's own: which of its axes each stick axis is
 (`host/padmap.c`). It is for a controller SDL reads wrong (a handheld's built-in sticks).
