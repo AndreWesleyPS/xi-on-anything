@@ -700,11 +700,36 @@ def parse_npc(text):
         raise ValueError(f'--npc {text}: not numbers') from None
 
 
+def read_npcs(path):
+    """The NPCs of a --npcs file: parse_npc's rows, a line each.
+
+    The model may also be a dressed character's look, as LandSandBoat's
+    20 bytes in hex (0x0100...). Empty lines and # comments are left out.
+    """
+    rows = []
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            line = line.split('#')[0].strip()
+            if not line:
+                continue
+            v = line.split(',')
+            look = None
+            if len(v) > 1 and len(v[1]) == 42 and v[1].startswith('0x'):
+                look = bytes.fromhex(v[1][2:])
+                v[1] = '0'
+            row = parse_npc(','.join(v))
+            if look:
+                row[1] = look
+            rows.append(row)
+    return rows
+
+
 def _npc(s, index, model, x, y, z, rot=0, flags=0, namevis=0, prefix=0):
     """Spawns one of the zone's own NPCs a second into the scene.
 
     As LandSandBoat would from its npc_list row: the zone's entity index,
-    the model (a creature or object), position, and the row's flags,
+    the model (a creature or object, or a look's bytes), position, and the
+    row's flags,
     namevis and name prefix. Its name comes from the zone's list. It stays
     put.
     """
@@ -719,7 +744,10 @@ def _npc(s, index, model, x, y, z, rot=0, flags=0, namevis=0, prefix=0):
     struct.pack_into('<I', d, 0x21, flags)
     d[0x27] = prefix & 255
     d[0x2B] = namevis & 255
-    struct.pack_into('<HH', d, 0x30, 0, model)
+    if isinstance(model, bytes):
+        d[0x30:0x30 + len(model)] = model
+    else:
+        struct.pack_into('<HH', d, 0x30, 0, model)
     s.packets.append([1.0, d])
     s.sort()
 
@@ -773,6 +801,29 @@ def _swap_spell(d, spells, order, k):
         set_bits(d, ARG_BIT, 32, sid)
         set_bits(d, result + RESULT_ANIMATION, 12, animation)
         set_bits(d, result + RESULT_MESSAGE, 10, message)
+
+
+def _players_pass(s, stay):
+    """The added players come and go, stay seconds each way, of every race.
+
+    A few at a time, so the last one of a race is often leaving.
+    """
+    first = {struct.unpack_from('<I', d, 4)[0]: d
+             for _, d in s.packets if is_entity(d)}
+    end = mark(s, 'end') or s.duration()
+    k = 0
+    for i, eid in enumerate(s.added):
+        d = first[eid]
+        d[0x33] = i % 8 + 1
+        at = 1.0 + stay * (i % 8 + 1) / 4
+        while at < end:
+            gone = bytearray(d)
+            gone[0x0A] = 0x20
+            s.packets.append([at, gone])
+            s.packets.append([at + stay, bytearray(d)])
+            at, k = at + 2 * stay, k + 1
+    s.packets.sort(key=lambda p: p[0])
+    return k
 
 
 def _weather(s, w):
@@ -918,6 +969,9 @@ def transform(s, a, base):
             places = _ring_places(a.players, x + shift[0], h, z + shift[1])
         added = _players(s, looks, places)
         notes.append(f'{added} players ({len(looks)} looks)')
+        if a.players_pass:
+            left = _players_pass(s, a.players_pass)
+            notes.append(f'players leave {left} times')
         if a.echo:
             spells = None
             if a.echo_spells:
@@ -928,6 +982,11 @@ def transform(s, a, base):
         npc = parse_npc(n)
         _npc(s, *npc)
         notes.append(f'NPC {npc[0]} spawned')
+    if a.npcs:
+        rows = read_npcs(a.npcs)
+        for npc in rows:
+            _npc(s, *npc)
+        notes.append(f'{len(rows)} NPCs from {a.npcs}')
     if a.hour is not None:
         _hour(s, parse_hour(a.hour))
         notes.append(f'arrives at {a.hour}')

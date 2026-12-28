@@ -106,6 +106,9 @@ def scene_flags():
     ap.add_argument('--clone', type=int, default=1, help='each mob becomes this many, on a ring around it')
     ap.add_argument('--mob-name', help='every mob shows this name')
     ap.add_argument('--players', type=int, default=0, help='this many geared characters around the zone-in')
+    ap.add_argument('--players-pass', type=float, metavar='S',
+                    help='with --players: each is of another race and comes '
+                         'and goes, S seconds each way')
     ap.add_argument('--players-shift',
                     help='with --players: x,z yalms from the zone-in to '
                     'the middle of their rings')
@@ -125,6 +128,9 @@ def scene_flags():
     ap.add_argument('--npc', action='append',
                     help="spawn one of the zone's NPCs from its npc_list "
                     f'row: {NPC_FORM} (again for more)')
+    ap.add_argument('--npcs',
+                    help='a file of --npc values, a line each: a town with '
+                    'its props and people')
     ap.add_argument('--zone-text',
                     help="the character says these lines of the zone's "
                     'dialogue file, by number (comma-separated)')
