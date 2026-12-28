@@ -3335,13 +3335,11 @@ static const VkDynamicState DRAW_DYNAMIC[] = {
 };
 
 /*
- * The modules for a pair of shader keys, compiled once. Pipelines that differ
- * only in blending, attachments or topology share them, since the source
- * depends on the keys alone. Kept for the session in g_libs, under g_lib_lock,
- * because several workers build pipelines.
+ * Pipelines with the same shader keys share modules for the session.
+ * Several workers build pipelines, so g_lib_lock protects g_libs.
  */
 typedef struct Lib {
-	VkShaderModule vm, fm; /* fm VK_NULL_HANDLE for depth alone */
+	VkShaderModule vm, fm; /* fm is null for vertex-only pipelines */
 	int ok;
 } Lib;
 
@@ -3359,13 +3357,9 @@ static const Lib *library(const LibKey *k, const uint32_t *vs,
 	l = (Lib *)calloc(1, sizeof *l);
 	char *src = gfx_glsl_generate(&k->vs, &k->fs, vs, ps);
 	if (src) {
-		/*
-		 * Captured for ray tracing: no fragment function at all. The
-		 * sun's maps draw depth alone unless alpha-tested, but bounce
-		 * light draws its casters in color, so build_pipeline leaves
-		 * the function out.
-		 */
-		int none = k->vs.shadow == 2;
+		int none = k->vs.shadow == 2 ||
+			   (k->fs.depth_only && !alpha_tested(&k->fs));
+
 		l->vm = compile_glsl(src, 0);
 		l->fm = l->vm && !none ? compile_glsl(src, 1) : VK_NULL_HANDLE;
 		l->ok = l->vm && (l->fm || none);
@@ -3391,12 +3385,14 @@ static const Lib *library(const LibKey *k, const uint32_t *vs,
 static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
 				 const uint32_t *ps)
 {
-	const Lib *l = library(&k->lib, vs, ps);
-	VkShaderModule vm = l->vm, fm = l->fm;
-	if (k->lib.vs.shadow && !alpha_tested(&k->lib.fs) &&
-	    !k->pipe.write_mask) /* depth alone: no fragment work */
-		fm = VK_NULL_HANDLE;
+	LibKey key = k->lib;
+	const Lib *l;
 	VkPipeline p = VK_NULL_HANDLE;
+
+	/* Bounce light draws the same casters in color. */
+	key.fs.depth_only = key.vs.shadow == 1 &&
+			    k->color == VK_FORMAT_UNDEFINED;
+	l = library(&key, vs, ps);
 	if (l->ok) {
 		VkPipelineColorBlendAttachmentState b = { 0 };
 		uint32_t wm = k->pipe.write_mask;
@@ -3433,7 +3429,7 @@ static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
 			VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
 		};
 		p = make_pipeline(
-			vm, fm, g_layout, &b, (VkFormat)k->color,
+			l->vm, l->fm, g_layout, &b, (VkFormat)k->color,
 			(VkFormat)k->depth, (VkFormat)k->stencil, TOPO[k->topo],
 			k->fill ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL,
 			DRAW_DYNAMIC,
