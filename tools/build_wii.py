@@ -891,7 +891,7 @@ GAME_WII = [
     f'{PLAT}/{f}'
     for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c', 'net_wii.c',
               'mbedtls_wii.c', 'fastsqrt.c', 'crash_dump.c',
-              'play_profile.c',
+              'play_profile.c', 'page_fetch.c',
               'tests/wii_pager_test.c')
 ] + ['runtime/portable/memsites.c']
 # Wii-only GX drawing of the zone and the characters (host/*.inc come in
@@ -1345,6 +1345,12 @@ def slots_test(a):
     """The pager's kept swap file: groups and slots."""
     del a
     c_test('slots-test', [f'{TESTS}/wii_swap_slots_test.c'])
+
+
+def zip_test(a):
+    """The pager's packed pages and the store that holds them."""
+    del a
+    c_test('zip-test', [f'{TESTS}/wii_zip_test.c'])
 
 
 def code_stow_test(a):
@@ -2638,7 +2644,8 @@ MCBFAST_ROOTS = ('f_100285c0', 'f_100285e0', 'f_10028600', 'f_10028620',
                  'f_10074120')
 MCBFAST_WRAPS = ('mcb_upper', 'mcb_lower', 'mcb_free', 'mcb_free_mem',
                  'mcb_init', 'mcb_max', 'res_link', 'res_unlink', 'res_prev',
-                 'res_set_next', 'res_find', 'res_next', 'res_under')
+                 'res_set_next', 'res_find', 'res_next', 'res_under',
+                 'res_iter_next')
 
 
 def mcbfast_test(a):
@@ -4266,8 +4273,8 @@ def running(sub):
                    help='leave sd:/xi/wii.reg as it is')
 
 
-SIMPLE_TESTS = (('slots-test', slots_test), ('code-stow-test',
-                                              code_stow_test),
+SIMPLE_TESTS = (('slots-test', slots_test), ('zip-test', zip_test),
+                ('code-stow-test', code_stow_test),
                 ('reuse-test', reuse_test),
                 ('logbehind-test', logbehind_test), ('clean-test', clean_test),
                 ('datfree-test', datfree_test), ('ps2eng-test', ps2eng_test),

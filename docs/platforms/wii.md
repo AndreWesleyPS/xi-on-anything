@@ -28,7 +28,9 @@ The PC client expects far more memory than 88 MB. The port makes it fit like thi
   address of its byte, so the game's images stay at their own bases. A page gets a MEM2 frame on its
   first touch. When the frames run out, a clock takes pages back and writes changed ones to
   `swap.bin` on the card, then reads them back with their neighbours on the next touch. A low-priority
-  thread writes dirty pages ahead of time, and the pages of freed heap blocks are dropped.
+  thread writes dirty pages ahead of time, and the pages of freed heap blocks are dropped. Writes are
+  whole 64 KB pieces in order. An SD card answers smaller ones, or ones with holes, by keeping the
+  game waiting for up to a second now and then.
 - **Guest memory stays little-endian.** The generated code reads and writes it only through
   `rd*`/`wr*` (`runtime/guest.h`), which byte-swap on the Wii.
 - **The translation is smaller.** `XI_TRANSLATE_WII` turns on cuts that drop register and flag moves
@@ -219,6 +221,10 @@ each zone with its load time and frame rate, the stalls, memory trouble and how 
 Zones and frame rate need `FFXI_WII_ZONE_TIME=1` in `meta.xml`, and memory at each zone-in needs
 `FFXI_HEAP_LOG=zone`. `FFXI_FILE_LOG_KB=512` logs each game file of 512 KB or more as it is read,
 so the report can name the file behind each big heap ask.
+
+A `[gamefile]` line names a file the game's own thread waited over 100 ms for: a frame that came late.
+A character's race file, 1.6 to 2 MB, is read in the background instead, so the character appears a
+moment later (`FFXI_PS2_RACEREAD=0` reads it at once, as the PC client does).
 
 **A city route to measure.** Play is judged by its waits, not by the frame rate of a still view.
 `tools/replay/wii-walk.txt` visits Bastok Markets, Port Bastok, Bastok Mines and Markets again with
@@ -481,6 +487,11 @@ a second for the whole session and adds about 1.7 KB a second to the card's log.
 `python3 tools/wii_play_profile.py host64.log --elf <the ELF of that build>` for the milliseconds
 a frame of each function, over all of play and over its slowest and fastest quarters.
 
+With `FFXI_WII_ZONE_TIME=1` a `[hitch]` line names what each frame over 0.12 s waited for, and a
+`[snap]` line each jump of the player's place. Add `--hitches` to the command above to rank them.
+Dolphin's card answers at once, so test stutter there with `FFXI_WII_CARDSIM=1`, which gives the swap
+file a real card's delays.
+
 To see which draws the processor still prepares one by one, set `FFXI_GX_SLOWLOG=1`. Every five
 seconds a `[slow]` line gives their number, vertices and milliseconds a frame, by the game's call.
 Timing the game's own calls beside them costs 1 to 4 ms a frame. `FFXI_GX_SLOWLOG=2` times one
@@ -576,6 +587,9 @@ button map is unchanged.
 There is no keyboard. The game's own soft keyboard (R) is the only way to type. `FFXI_WII_PAD=0`
 turns the controllers off.
 
+A light push of a Classic Controller's stick walks and any more runs, in the direction it is pushed.
+`FFXI_PAD_RUN=0` gives the game the stick as it is.
+
 ## Speed features and their switches
 
 These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`) or in `run.args`.
@@ -587,8 +601,12 @@ These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`)
 | The zone's packet runtime, and its fast path | `FFXI_GX_ZPKTX=0`, `FFXI_GX_ZPKT_FAST=0` |
 | Native GX zone draws, with a fallback per submesh | `FFXI_GX_ZONEGX=0` |
 | Terrain display lists use up to 2688 KB | `FFXI_GX_ZONE_KB=2048` |
+| The time a long frame took given back over the next half second, not in one jump | `FFXI_CATCHUP=0` |
+| A step through a file's resources without reading the others (`FFXI_MCBFAST=2`) | `FFXI_MCBFAST=1` |
+| A light too bright for GX held to its eight lights, not lit by the processor | `FFXI_GX_SPLITCAP=0` |
 | Native GX lighting on terrain strips | `FFXI_GX_ZONEGX_MARKET_LIGHTS=0` |
-| Terrain GX cannot light keeps its light in its colours, in 768 KB (at most 1024) | `FFXI_GX_ZONEGX_OWN_KB=0` |
+| Terrain GX cannot light keeps its light in its colours, in 1280 KB (at most 1536) | `FFXI_GX_ZONEGX_OWN_KB=0` |
+| Walls whose vertices are swapped out are left out for a few frames while a thread reads them | `FFXI_WII_FETCH=0` |
 | Zone lists keyed without fog values | `FFXI_GX_ZONE4_FOGKEY=1` (the old key) |
 | Zone lamps lit by GX, the zone cull | `FFXI_GX_LAMPSGX`, `FFXI_GX_ZONECULL` |
 | Check the nearest vertex when a light falls inside a mesh's box | `FFXI_GX_POINTVTX=0` |

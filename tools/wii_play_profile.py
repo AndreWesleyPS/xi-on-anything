@@ -3,12 +3,15 @@
 
   python3 tools/wii_play_profile.py host64.log --elf GAME.elf
       [--zone 230] [--from S] [--to S] [--top 40] [--callers NAME]
+      [--hitches]
 
 The Wii's game writes those lines when FFXI_WII_PLAY_PROFILE=<hz> is set
 (platforms/wii/play_profile.c). The ELF must be the build that was played. The
 report gives milliseconds a frame by function, for all of play and for its
 slowest and fastest quarter of five-second windows.
 --callers lists who called one function.
+--hitches ranks what the frames over 0.12 s waited for, from the "[hitch]"
+lines (platforms/wii/zone_time.c), and counts the "[snap]" ones.
 """
 import argparse
 import bisect
@@ -21,6 +24,9 @@ NM = '/opt/devkitpro-libogc-3.1.0/devkitPPC/bin/powerpc-eabi-nm'
 SAMPLE = re.compile(r' ([a-z?])([0-9a-f]{6})([0-9a-f]{6})')
 BEAT = re.compile(r'\[beat\] (\d+)s: \d+ frames \(\+(\d+)\)')
 ZONE = re.compile(r'\[zone-fps\] visit=\d+ zone=(\d+)')
+HITCH = re.compile(r'\[hitch\] zone=(-?\d+) (\d+) ms: (\d+) waits (\d+) ms, '
+                   r'for others (\d+), writes (\d+);(.*)')
+WAIT = re.compile(r' ([0-9a-f]{8})<([0-9a-f]{8}) (\S+) (\d+) (\d+);')
 HZ = re.compile(r'\[pc\] play profile: (\d+) samples')
 
 
@@ -115,6 +121,41 @@ def callers(wins, hz, names, want):
             for k, v in count.most_common(20)]
 
 
+def hitches(lines, names, args):
+    """What the long frames waited for: the report's lines."""
+    now = snaps = 0
+    rows, ms, count = [], collections.Counter(), collections.Counter()
+    for line in lines:
+        m = BEAT.match(line)
+        now = int(m[1]) if m else now
+        if not args.start <= now <= args.to:
+            continue
+        snaps += line.startswith('[snap] ')
+        m = HITCH.match(line)
+        if not m or args.zone not in (None, int(m[1])):
+            continue
+        rows.append([int(x) for x in m.groups()[1:6]])
+        for pc, lr, where, n, t in WAIT.findall(m[7]):
+            who, by = (names.of(int(x, 16)) for x in (pc, lr))
+            key = f'{who} < {by if by != who else '-'} ({where})'
+            ms[key] += int(t)
+            count[key] += int(n)
+    if not rows:
+        return ['no [hitch] lines there']
+    total, _, wait, others, writes = (sum(x) for x in zip(*rows))
+    out = [
+        f'{len(rows)} frames over 0.12 s, {sum(r[0] > 300 for r in rows)} '
+        f'over 0.3 s, the longest {max(r[0] for r in rows)} ms; '
+        f'{snaps} position jumps',
+        f'{total} ms in all; the game waited for the card {wait} ms: '
+        f'{others} behind other threads, {writes} for writes',
+        '     ms  waits  the code, its caller (the memory)'
+    ]
+    return out + [
+        f'{t:7d} {count[k]:6d}  {k}' for k, t in ms.most_common(args.top)
+    ]
+
+
 def main():
     """The command line."""
     ap = argparse.ArgumentParser(
@@ -127,7 +168,12 @@ def main():
     ap.add_argument('--to', type=int, default=1 << 30)
     ap.add_argument('--top', type=int, default=40)
     ap.add_argument('--callers', metavar='NAME')
+    ap.add_argument('--hitches', action='store_true')
     a = ap.parse_args()
+    if a.hitches:
+        with open(a.log, encoding='utf-8', errors='replace') as f:
+            print('\n'.join(hitches(f, Names(a.elf), a)))
+        return
     with open(a.log, encoding='utf-8', errors='replace') as f:
         wins, hz = windows(f)
     wins = [
