@@ -3637,6 +3637,13 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 	guarded([&] {
 		if (color)
 			subresource(color, face, level);
+		// D3D8 draws with a depth surface smaller than the color target.
+		// The menus do this when the front end enlarges their target.
+		// Vulkan cannot attach that pair, so draw without depth.
+		if (color && depth &&
+		    (depth->w < mip_size(color->w, level) ||
+		     depth->h < mip_size(color->h, level)))
+			depth = nullptr;
 		logicalTarget = { color, face, level, depth };
 		if (visibility_target(logicalTarget))
 			return;
