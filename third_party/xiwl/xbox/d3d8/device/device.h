@@ -1866,6 +1866,10 @@ typedef struct WlD3d8FxBinds {
 } WlD3d8FxBinds;
 bool wl_d3d8_fxkeep_binds(WlD3d8Device *dev, const WlD3d8ZgxMat *m, WlD3d8FxBinds *out);
 bool wl_d3d8_fxkeep_bind(WlD3d8Device *dev, const WlD3d8FxBinds *k);
+// (xi fxkeep) the open direct draw's items, as its lists' tag holds them; and a kept state's vertices sent at once from
+// arrays with those items, GX holding the state's layout (false: nothing sent)
+uint32_t wl_d3d8_external_tag(const WlD3d8Device *dev);
+bool wl_d3d8_fxkeep_send(WlD3d8Device *dev, uint32_t tag, const WlD3d8External *arrays, uint32_t prim, uint32_t count);
 // (zonegx 3) the normal rows wl_d3d8_zgx_lights sends for class c (eye: the material's eye form)
 void wl_d3d8_zgx_normal_rows(const WlD3d8ZgxClass *c, bool eye, float out[3][3]);
 // (zonegx 3) a class kept across instances and frames: the device inputs it is made under besides its world-view, z bias and eye

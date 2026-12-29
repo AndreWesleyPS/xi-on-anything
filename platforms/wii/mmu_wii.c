@@ -544,10 +544,18 @@ static void zero_frame(uint8_t *p)
 		__asm__ volatile("dcbz 0,%0" ::"r"(p + o) : "memory");
 }
 
+/* the frames that are the pager's own, and where the lent ones end */
+static uint32_t g_nbase = ~0u;
+static uintptr_t g_lend_top;
+
 static inline uint8_t *frame_ptr(uint32_t f)
 {
 	uint32_t i = f - 1u;
 
+	/* page_lend.h: the lent ones go down from the top */
+	if (__builtin_expect(i >= g_nbase, 0))
+		return (uint8_t *)(g_lend_top -
+				   (uintptr_t)(i - g_nbase + 1u) * XI_MMU_PAGE);
 	return i < g_nmain ? g_frames + i * XI_MMU_PAGE :
 			     g_frames1 + (i - g_nmain) * XI_MMU_PAGE;
 }
@@ -1434,6 +1442,7 @@ struct CleanBatch {
 	/* slots after the last page's, held so that its group goes out whole */
 	uint32_t pad;
 };
+static struct CleanBatch g_clean_b; /* the cleaner's; frame[] under the lock */
 
 /* Counts why a frame was rejected, interrupts off. First reason wins. */
 static void clean_scan_rejected(const struct CleanPage *p)
@@ -1747,7 +1756,7 @@ static void clean_diag_lock(uint64_t start, uint64_t acquired)
 /* One pass: snapshot, write, commit. Returns the pages taken. */
 static uint32_t clean_pass(void)
 {
-	static struct CleanBatch b; /* the cleaner thread's own */
+	struct CleanBatch *const b = &g_clean_b;
 	uint64_t t0 = gettime();
 
 	LWP_MutexLock(g_slow_lock);
@@ -1758,7 +1767,7 @@ static uint32_t clean_pass(void)
 	if (go)
 		wr_int(&g_clean_batch, 1);
 	IRQ_Restore(level);
-	uint32_t n = go ? clean_snapshot(&b) : 0;
+	uint32_t n = go ? clean_snapshot(b) : 0;
 
 	if (!n)
 		wr_int(&g_clean_batch, 0);
@@ -1780,7 +1789,7 @@ static uint32_t clean_pass(void)
 	if (go)
 		wr_int(&g_clean_io, 1);
 	IRQ_Restore(level);
-	int ok = go && clean_write(&b);
+	int ok = go && clean_write(b);
 	(void)ok;
 	wr_int(&g_clean_io, 0);
 	uint64_t t1 = gettime();
@@ -1788,7 +1797,7 @@ static uint32_t clean_pass(void)
 	LWP_MutexLock(g_slow_lock);
 	if (g_clean_diag_on)
 		acquired = gettime();
-	clean_commit(&b);
+	clean_commit(b);
 	wr_int(&g_clean_batch, 0);
 	locked += ns_since(t1);
 	level = IRQ_Disable();
@@ -1874,10 +1883,13 @@ static uint32_t zip_pass(void)
 	return b.n;
 }
 
+#include "page_lend.h"
+
 static void *clean_main(void *arg)
 {
 	(void)arg;
 	for (;;) {
+		lend_turn();
 		if (g_zip_on) {
 			if (!g_ready || !g_clean_n || !zip_pass())
 				usleep(CLEAN_IDLE_US);
@@ -2622,6 +2634,7 @@ void xi_mmu_slow(uint8_t *frame)
 	}
 	wr_u32(&g_slow_active, rd_u32(&g_slow_active) - 1u);
 	IRQ_Restore(level);
+	lend_serve();
 	LWP_MutexUnlock(g_slow_lock);
 }
 
@@ -2981,8 +2994,8 @@ uint32_t xi_mmu_tables_kb(uint32_t nframes, const char *swap_path)
 	    (swap && env_is("FFXI_WII_SWAPOLD", "1")))
 		return UINT32_MAX;
 	/* the page table, memalign'd to its own size */
-	uint32_t b =
-		2u * (256u << 10) + PAGES * 7u + (nframes + blob_frames()) * 6u;
+	uint32_t b = 2u * (256u << 10) + PAGES * 7u +
+		     (nframes + blob_frames() + XI_MMU_LEND_MAX) * 6u;
 
 	if (swap) {
 		uint32_t groups = kept_mb() * ((1u << 20) / GROUP_BYTES),
@@ -3189,7 +3202,9 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 		return 1;
 	g_panic_old = env_is("FFXI_WII_PANICOLD", "1");
 	g_zeroskip = !env_is("FFXI_WII_ZEROSKIP", "0");
-	g_cardsim = env_is("FFXI_WII_CARDSIM", "1");
+	g_cardsim = env_is("FFXI_WII_CARDSIM", "2") ?
+			    2 :
+			    env_is("FFXI_WII_CARDSIM", "1");
 	g_pte_old = env_is("FFXI_WII_PTEOLD", "1");
 	g_slot_check = !env_is("FFXI_WII_SLOTCHECK", "0");
 	int discard_unknown = 0;
@@ -3236,7 +3251,7 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 
 	if (g_nframes > 0xFFFFu - more)
 		g_nframes = 0xFFFFu - more;
-	const uint32_t most = g_nframes + more;
+	const uint32_t most = g_nframes + more + XI_MMU_LEND_MAX;
 	/*
 	 * The code's memory can hold the tables, and MEM1's top then stays with
 	 * the heap. It is free only once the code is in the swap file, so that
@@ -3386,6 +3401,7 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 			return 0;
 	}
 	g_nframes += (uint32_t)extra;
+	g_nbase = g_nframes;
 	for (uint32_t i = 0; i < g_nframes; ++i)
 		g_free[i] = (uint16_t)(g_nframes - 1u - i);
 	g_nfree = g_nframes;
@@ -3445,9 +3461,14 @@ int xi_mmu_init(uint32_t frame_bytes, const char *swap_path)
 			"" :
 			"; FFXI_WII_SLOTCHECK=0: swapped pages' slots not checked");
 	{
-		/* FFXI_WII_CLEAN=N frames ahead of the hand; default 256 */
+		/*
+		 * FFXI_WII_CLEAN=N frames ahead of the hand. It writes whole
+		 * groups only, and 256 frames often had too few changed pages
+		 * for one: half of the reclaims then waited for a write. 1024
+		 * make that a quarter, for no more writes.
+		 */
 		const char *ce = getenv("FFXI_WII_CLEAN");
-		const int cn = ce && *ce ? atoi(ce) : 256;
+		const int cn = ce && *ce ? atoi(ce) : 1024;
 		const char *cd = getenv("FFXI_WII_CLEAN_DIAG");
 
 		g_clean_diag_on = cd && !strcmp(cd, "1");
@@ -3880,8 +3901,59 @@ int xi_mmu_pin(uint32_t ea, uint32_t size)
 		/* the touch makes the page resident */
 		(void)__atomic_load_n((uint8_t *)(uintptr_t)(p * XI_MMU_PAGE),
 				      __ATOMIC_RELAXED);
+		if (g_lend_on) {
+			LWP_MutexLock(g_slow_lock);
+			lend_pin(p);
+			LWP_MutexUnlock(g_slow_lock);
+		}
 	}
 	return 1;
+}
+
+void xi_mmu_lend(int on, uint32_t cap)
+{
+	if (!g_ready || env_is("FFXI_WII_LEND", "0"))
+		return;
+	wr_u32(&g_lend_cap, cap > XI_MMU_LEND_MAX ? XI_MMU_LEND_MAX : cap);
+	if (on && !g_lend_on)
+		xi_logf("[mmu] the host's idle memory is lent to the pager from here on: up to %u KB (FFXI_WII_LEND=0 off)",
+			(unsigned int)(XI_MMU_LEND_MAX * XI_MMU_PAGE >> 10));
+	g_lend_on = on;
+}
+
+uint32_t xi_mmu_lent(void)
+{
+	return g_ready ? lend_count() : 0u;
+}
+
+uintptr_t xi_mmu_lend_low(void)
+{
+	return g_ready ? lend_low() : UINTPTR_MAX;
+}
+
+int xi_mmu_lend_back(uintptr_t end, uint32_t ms)
+{
+	const uint64_t t0 = gettime();
+
+	for (;;) {
+		/* the furthest of all that wait */
+		const uint32_t level = IRQ_Disable();
+
+		if (g_lend_end < (uint32_t)end)
+			g_lend_end = (uint32_t)end;
+		IRQ_Restore(level);
+		if (LWP_MutexTryLock(g_slow_lock) == 0) {
+			lend_serve();
+			LWP_MutexUnlock(g_slow_lock);
+		}
+		const int ok = lend_low() >= end;
+
+		if (ok || ticks_to_millisecs(gettime() - t0) >= ms) {
+			wr_u32(&g_lend_end, 0);
+			return ok;
+		}
+		usleep(1000);
+	}
 }
 
 void xi_mmu_unpin(uint32_t ea, uint32_t size)
@@ -4531,6 +4603,28 @@ uint32_t xi_mmu_clean_get(void)
 {
 	return 0;
 }
+void xi_mmu_lend(int on, uint32_t cap)
+{
+	(void)on;
+	(void)cap;
+}
+
+uint32_t xi_mmu_lent(void)
+{
+	return 0;
+}
+
+uintptr_t xi_mmu_lend_low(void)
+{
+	return UINTPTR_MAX;
+}
+
+int xi_mmu_lend_back(uintptr_t end, uint32_t ms)
+{
+	(void)end;
+	return 1;
+}
+
 void xi_mmu_exit_close(char *note, size_t n)
 {
 	snprintf(note, n, "no pager");

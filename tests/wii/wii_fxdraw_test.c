@@ -45,14 +45,22 @@ enum {
 	ELEMS = HEAP + 0xf000, /* forty of 0x200 */
 	DEPTHS = HEAP + 0x14000, /* a long list's nodes, 0x20 each */
 	MAPR = HEAP + 0x20000, /* the map's renderer */
-	HEAP_N = 0x60000,
+	CLOUDS = HEAP + 0x5a000, /* forty-one of 0x240 */
+	VERTS = HEAP + 0x60000, /* what a cloud writes */
+	SPARKS = HEAP + 0x68000,
+	SHAPES = HEAP + 0x6d000,
+	POINTS = HEAP + 0x6e000,
+	CLOUD_VB = HEAP + 0x6f000,
+	HEAP_N = 0x70000,
 	STACK = HEAP + 0x70000,
 	STACK_N = 0x4000,
+	FAKE_VB_TABLE = CLOUD_VB + 0x100,
 	ESP0 = STACK + 0x3000,
 	DATA = 0x1034d000,
 	DATA_N = 0x678000,
 	FAKE = 0x7f000000, /* the device's methods, by vtable offset */
 	FAKE_NODE = FAKE + 0x1000,
+	FAKE_VB = FAKE + 0x800, /* a vertex buffer's methods */
 	EMPTY_NODE = 0x100552b0, /* the list's own nodes, one a depth */
 };
 
@@ -186,6 +194,27 @@ static void words(uint32_t *to, uint32_t from, unsigned int n)
 		to[i] = rd32(from + 4 * i);
 }
 
+/* The cloud's buffer: locked at a place in VERTS. */
+static void vb_lock(Guest *g)
+{
+	wr32(rt_arg(g, 3), VERTS + (rt_arg(g, 1) & 0x1ffc));
+	g->eax = 0;
+	g->esp += 4 + 4 * 5;
+}
+static void vb_unlock(Guest *g)
+{
+	g->eax = 0;
+	g->esp += 4 + 4;
+}
+static uint32_t cloud_hash(void)
+{
+	uint32_t h = 0;
+
+	for (uint32_t i = 0; i < 0x4000; i += 4)
+		h = (h ^ rd32(VERTS + i)) * 0x9e3779b1u;
+	return h;
+}
+
 /* The device's methods: arguments from the second, the first is itself. */
 static void method(Guest *g, uint32_t off)
 {
@@ -257,12 +286,13 @@ static void method(Guest *g, uint32_t off)
 	case 0x118: {
 		/* Who called the wrapper, when it draws for one target. */
 		const uint32_t at = rd32(g->esp + 0x20);
-		const uint32_t w[4] = {
+		const uint32_t w[5] = {
 			a, b, c,
-			at >> 16 == 0x1018 || at >> 16 == 0x1004 ? at : 0
+			at >> 16 == 0x1018 || at >> 16 == 0x1004 ? at : 0,
+			d->vb == CLOUD_VB && !g_bench ? cloud_hash() : 0
 		};
 
-		record(off, w, 4);
+		record(off, w, 5);
 		n = 4;
 		break;
 	}
@@ -376,6 +406,10 @@ static GuestFn find(uint32_t a)
 {
 	if (a == FAKE_NODE)
 		return a_node;
+	if (a == FAKE_VB + 0x2c)
+		return vb_lock;
+	if (a == FAKE_VB + 0x30)
+		return vb_unlock;
 	if (a == 0x1003ec80)
 		return f_1003ec80;
 	for (unsigned int i = 0; i < ARRAY_SIZE(g_methods); i++)
@@ -635,6 +669,52 @@ static void make_elem(uint32_t e, uint32_t vt, uint32_t model)
 	wr8(e + 0x1b0, rn(4) != 0);
 }
 
+static int g_clouds;
+
+/* A cloud of sprites, past its first draw. Its own, longer element. */
+static uint32_t make_cloud(uint32_t e)
+{
+	const uint32_t at = CLOUDS + (e - ELEMS) / 0x200 * 0x240;
+	const uint32_t c = at + 0x194, n = rn(8) ? rn(9) : 18 + rn(8);
+
+	make_elem(at, 0x10328c10, SPRITES + 0x1f0 + rn(8) * 0x200);
+	fill(c, 0x44, 2);
+	wr32(c, rn(3) ? 0 : POINTS + rn(4) * 4);
+	wrf32(c + 4, (float)rn(200) / (float)(1 + rn(4)));
+	wr32(c + 0x10, rn(1000));
+	wr32(c + 0x14, rn(8) ? rn(100) : ~0u);
+	wr32(c + 0x40, SPARKS + rn(64) * 36);
+	wr16(c + 0x44, (uint16_t)n);
+	wr8(c + 0x46, (uint8_t)rn(4));
+	wrf32(at + 0x144, 0);
+	wr8(at + 0x1dc, 1);
+	fill(at + 0x1e0, 0x60, 1);
+	wr32(at + 0x1dd + 4, rn(20) ? CLOUD_VB : CLOUD_VB + 0x80);
+	wr32(at + 0x1dd + 0xc, rn(100));
+	wr32(at + 0x1dd + 0x18, 0x152);
+	wr32(at + 0x1dd + 0x20, 36);
+	wr32(at + 0x229, 6 * n);
+	wr32(at + 0x22d, SHAPES + rn(4) * 48);
+	return at;
+}
+
+static void make_sparks(void)
+{
+	fill(SPARKS, 0x1000, 3);
+	fill(SHAPES, 0x400, 1);
+	for (uint32_t i = 0; i < 4; i++) {
+		const uint32_t p = POINTS + 0x100 + i * 0x100;
+
+		wr32(POINTS + i * 4, p);
+		fill(p, 0x100, 5);
+		wr32(p + 0x30, 1 + rn(12));
+	}
+	for (uint32_t i = 0; i < 2; i++)
+		wr32(CLOUD_VB + i * 0x80, FAKE_VB_TABLE);
+	wr32(FAKE_VB_TABLE + 0x2c, FAKE_VB + 0x2c);
+	wr32(FAKE_VB_TABLE + 0x30, FAKE_VB + 0x30);
+}
+
 static uint32_t some_elem(uint32_t e, uint32_t kind)
 {
 	static const uint32_t vts[] = {
@@ -648,6 +728,8 @@ static uint32_t some_elem(uint32_t e, uint32_t kind)
 	const uint32_t model = kind ? MODELS + rn(8) * 0x800 :
 				      SPRITES + 0x1f0 + rn(8) * 0x200;
 
+	if (g_clouds && !rn(4))
+		return make_cloud(e);
 	make_elem(e, vts[kind], model);
 	return e;
 }
@@ -699,6 +781,8 @@ static void make_world(void)
 	wr8(MAPR + 0x39598, rn(5) != 0);
 	wrf32(MAPR + 0x39594, rn(5) ? 0.0003f : 0.01f);
 	make_things();
+	make_sparks();
+	g_clouds = (int)rn(2);
 	wr32(LIST + 4, rn(30) ? NODES : 0);
 	wr32(LIST + 8, 40);
 	for (uint32_t i = 0, at = NODES + 40 * 32; i <= n; i++) {

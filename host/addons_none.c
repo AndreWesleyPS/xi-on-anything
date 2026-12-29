@@ -15,9 +15,12 @@
 #include "gwin.h"
 #include "host_wii.h"
 #include "input.h"
+#include "mmu_wii.h"
 #include "runtime.h"
 #include "zone_time.h"
 #include "svc/packets.h"
+
+#pragma weak xi_mmu_lend /* the PC test build has no pager */
 
 /*
  * Test aids for runs with nobody at the controls. FFXI_AUTO_LOBBY=1
@@ -43,6 +46,9 @@ static void packet_seen(const uint8_t *p, size_t len)
 
 		log = e && *e && *e != '0';
 	}
+	/* the first zone: every driver has its memory by now */
+	if (id == 0x00a && xi_mmu_lend)
+		xi_mmu_lend(1, XI_MMU_LEND_MAX);
 	if (xi_zone_time_on && (id == 0x00a || id == 0x00b))
 		xi_zone_time_packet(id, p, len, rt_monotonic_ns() / 1000000ull);
 	if (log)

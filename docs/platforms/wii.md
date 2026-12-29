@@ -79,6 +79,9 @@ version in each object's key, so a different compiler rebuilds everything.
 
 ## 2. Build
 
+The first build of the game takes some 6 minutes on 10 cores. The toolchain, its download and the
+build take about 2 GB.
+
 ```bash
 python3 tools/build_posix.py prepare --game /path/to/"FINAL FANTASY XI"
 python3 tools/build_wii.py host           # the game: build/wii/xi-on-anything.dol
@@ -194,8 +197,9 @@ kept.
 - **Account name**, **Password**, **Remember password** (off by default).
 - **Widescreen**: follow Wii Settings, always 4:3, or always 16:9.
 - **FPS counter**: shows the frame rate in the game's top-right corner.
-- **Game folder**: `sd:/xi/FINAL FANTASY XI` by default. Left and Right swap `sd:/` and `usb:/`.
-  With the game on a USB drive, the game waits up to 10 s for the drive, then goes back to the launcher.
+- **Game is on**: the SD card or a USB drive. The drive can be plugged in with the menu open.
+  The game waits up to 10 s for the drive, then goes back to the launcher.
+- **Game folder**: the folder on it, `sd:/xi/FINAL FANTASY XI` by default.
 - **Check for updates** fetches HorizonXI's game updates on the console (below).
 - **Exit** goes back to the loader.
 
@@ -490,7 +494,8 @@ a frame of each function, over all of play and over its slowest and fastest quar
 With `FFXI_WII_ZONE_TIME=1` a `[hitch]` line names what each frame over 0.12 s waited for, and a
 `[snap]` line each jump of the player's place. Add `--hitches` to the command above to rank them.
 Dolphin's card answers at once, so test stutter there with `FFXI_WII_CARDSIM=1`, which gives the swap
-file a real card's delays.
+file a real card's delays. `FFXI_WII_CARDSIM=2` adds stalls of 3 seconds: run it after a change to how
+memory is lent or handed back.
 
 To see which draws the processor still prepares one by one, set `FFXI_GX_SLOWLOG=1`. Every five
 seconds a `[slow]` line gives their number, vertices and milliseconds a frame, by the game's call.
@@ -607,6 +612,7 @@ These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`)
 | Native GX lighting on terrain strips | `FFXI_GX_ZONEGX_MARKET_LIGHTS=0` |
 | Terrain GX cannot light keeps its light in its colours, in 1280 KB (at most 1536) | `FFXI_GX_ZONEGX_OWN_KB=0` |
 | Walls whose vertices are swapped out are left out for a few frames while a thread reads them | `FFXI_WII_FETCH=0` |
+| Memory the host does not use, 3 to 9 MB, lent to the game's pages until it does | `FFXI_WII_LEND=0` |
 | Zone lists keyed without fog values | `FFXI_GX_ZONE4_FOGKEY=1` (the old key) |
 | Zone lamps lit by GX, the zone cull | `FFXI_GX_LAMPSGX`, `FFXI_GX_ZONECULL` |
 | Check the nearest vertex when a light falls inside a mesh's box | `FFXI_GX_POINTVTX=0` |
@@ -625,7 +631,8 @@ These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`)
 | The glow a spell gives a character, placed by GX, once a mesh | `FFXI_GX_SHINE=0` |
 | Meshes the game never changes (effects, rain) kept as lists | `FFXI_GX_MESH_KB=0`, else their memory (384) |
 | The shimmer of heat from one copy of the picture | `FFXI_FXDRAW_SHIMMER=0` |
-| An effect's draw state kept and sent again (2: check it) | `FFXI_GX_FXKEEP=0` |
+| Clouds of sprites, as a tree's sparks, placed by native code | `FFXI_FXDRAW_CLOUD=0` |
+| The draw state of effects and of lamp-lit doors and lanterns kept and sent again (2: check it) | `FFXI_GX_FXKEEP=0` |
 | Files opened from their own folder, not from the root | `FFXI_WII_FOLDERS=0` |
 | The native writer for DrawPrimitiveUP (interface, shadows, names) | `FFXI_GX_UPWRITER=0` |
 | Lights derived once per light and view | `FFXI_LIGHTCACHE` |
@@ -645,7 +652,7 @@ These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`)
 | Large models skinned by GX with little memory too | `FFXI_GX_PALSKIN_BIG=0` |
 | `GX_PixModeSync` before TEV register loads (fixes crowd colours) | `FFXI_GX_TEVREGSYNC` |
 | Speculative cache access | `FFXI_WII_SPD0=0` |
-| Freed heap pages dropped, and the write-behind cleaner | `FFXI_WII_DISCARD`, `FFXI_WII_CLEAN=0` |
+| Freed heap pages dropped, and the write-behind cleaner, 1024 pages ahead | `FFXI_WII_DISCARD`, `FFXI_WII_CLEAN=0` |
 | x87 compares fused into one C compare (at translation) | `XI_RECOMP_X87CMP=0` |
 | Registers moved by the calling convention (at translation) | `XI_RECOMP_ABI=0`, which turns off the next row too |
 | No second save of a kept register, no return address nobody reads, `esp` known after a call (at translation) | `XI_RECOMP_SAVES=0`, `XI_RECOMP_RETS=0`, `XI_RECOMP_ESP=0` |

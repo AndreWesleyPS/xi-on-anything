@@ -13,7 +13,7 @@
 #define CARDSIM_OWED_MOST 4500000u
 #define CARDSIM_STALL_US 450000u
 
-static int g_cardsim;
+static int g_cardsim; /* 2: long stalls, often */
 
 static void card_sim(int out, uint32_t offset, uint32_t bytes)
 {
@@ -32,9 +32,9 @@ static void card_sim(int out, uint32_t offset, uint32_t bytes)
 			      offset != next		  ? 57u :
 							    27u);
 		next = offset + bytes;
-		paying |= owed >= CARDSIM_OWED_MOST;
+		paying |= owed >= CARDSIM_OWED_MOST / (g_cardsim > 1 ? 8u : 1u);
 		if (paying) {
-			us = CARDSIM_STALL_US;
+			us = CARDSIM_STALL_US * (g_cardsim > 1 ? 7u : 1u);
 			owed -= owed < us ? owed : us;
 			paying = owed != 0;
 		}

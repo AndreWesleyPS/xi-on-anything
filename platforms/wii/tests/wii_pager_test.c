@@ -44,6 +44,8 @@
  *  4b. clean: the stress again with the write-behind cleaner on
  *     (FFXI_WII_CLEAN, clean_ahead.h). No page may stay marked, and the
  *     cleaner must not give up. pt_clean=0 skips it.
+ *  4c. lend: the stress again while the host's idle memory is lent to the
+ *     pager and taken back at random (page_lend.h), some pages pinned.
  *  5. final: every page checked against its last generation, and the page
  *     table audited: one PTE per page, each to its own frame.
  *  6. straddle: a 4-byte lwbrx across a page boundary, with the second page
@@ -975,6 +977,44 @@ static void stress_mixer(struct Worker *w)
 	}
 }
 
+/*
+ * Lends the host's idle memory and takes it back at random (page_lend.h), as
+ * the heap's growth does, with a page pinned now and then.
+ */
+static uint32_t g_lend_most, g_lend_stuck;
+
+static void stress_lender(struct Worker *w)
+{
+	while (!stopped()) {
+		const uint32_t r = rnd(w), lent = xi_mmu_lent();
+		uint32_t pin = 0;
+
+		if (lent > g_lend_most)
+			g_lend_most = lent;
+		if (!(r & 7u)) {
+			pin = (g_r2 + rnd(w) % g_pages) * PAGE;
+			if (!xi_mmu_pin(pin, PAGE))
+				pin = 0;
+		}
+		if (r & 8u)
+			xi_mmu_lend(1, (r >> 8) % 161u);
+		if (!(r & 0x30u) && lent) {
+			const uintptr_t low = xi_mmu_lend_low();
+
+			if (low != UINTPTR_MAX &&
+			    !xi_mmu_lend_back(low + (r >> 16) % 64u * PAGE,
+					      5000))
+				++g_lend_stuck;
+		}
+		if (!(r & 0xc0u))
+			free(malloc(64u << 10 << ((r >> 24) % 5u)));
+		plat_sleep_ms(1u + (r >> 28));
+		if (pin)
+			xi_mmu_unpin(pin, PAGE);
+		++w->ops;
+	}
+}
+
 /* --- 6. straddling accesses --- */
 /* Shared with the probe thread. g_probe_done publishes g_probe_val. */
 static uint32_t g_probe_ea, g_probe_val, g_probe_done, g_probe_stuck;
@@ -1085,7 +1125,7 @@ static void stress_pass(const char *label, uint32_t seconds, uint32_t swapmb,
 {
 	set_phase(label);
 	uint32_t bad0 = nbad();
-	struct Worker ws[6] = {
+	struct Worker ws[7] = {
 		{ "A", 66, 0, stress_worker, seed * 13u + 1u, 0, 0 },
 		{ "B", 64, 1, stress_worker, seed * 17u + 1u, 0, 0 },
 		{ "C", 62, 2, stress_worker, seed * 19u + 1u, 0, 0 },
@@ -1093,11 +1133,13 @@ static void stress_pass(const char *label, uint32_t seconds, uint32_t swapmb,
 		{ "D", 63, (int)DECOMMITTER, stress_decommit, seed * 31u + 1u,
 		  0, 0 },
 		{ "M", 72, 0, stress_mixer, seed * 29u + 1u, 0, 0 },
+		{ "L", 63, 0, stress_lender, seed * 37u + 1u, 0, 0 },
 	};
-	int started[6] = { 0 };
+	const int n = strcmp(label, "lendstress") ? 6 : 7;
+	int started[7] = { 0 };
 
 	__atomic_store_n(&g_stop, 0, __ATOMIC_RELAXED);
-	for (int i = 0; i < 6; ++i)
+	for (int i = 0; i < n; ++i)
 		started[i] = worker_start(&ws[i]);
 	uint32_t t0 = ms_now();
 	struct XiMmuStats s_start;
@@ -1149,7 +1191,7 @@ static void stress_pass(const char *label, uint32_t seconds, uint32_t swapmb,
 			break;
 	}
 	__atomic_store_n(&g_stop, 1, __ATOMIC_RELAXED);
-	for (int i = 0; i < 6; ++i)
+	for (int i = 0; i < n; ++i)
 		if (started[i])
 			pthread_join(ws[i].t, NULL);
 	{
@@ -1510,8 +1552,10 @@ int xi_pager_test(int *passed, int *failed)
 						framed &&
 					d1.freed_slots - d0.freed_slots ==
 						copies &&
-					d0.slots_live - d1.slots_live ==
-						copies)),
+					/* the cleaner takes slots meanwhile */
+					(xi_mmu_clean_get() ||
+					 d0.slots_live - d1.slots_live ==
+						 copies))),
 		      "discard: the pager's counts (pages, the pinned one skipped, frames and copies given back, slots in use)");
 		check(kept, "discard: the pinned page left as it was");
 		/*
@@ -1688,6 +1732,27 @@ int xi_pager_test(int *passed, int *failed)
 			check(nbad() == bad0, "clean: no mismatch (%u)",
 			      (unsigned int)(nbad() - bad0));
 		}
+		bad0 = nbad();
+	}
+
+	/* 4c. The stress with the host's idle memory lent (FFXI_WII_LEND). */
+	if (opt_u("lend", 1) && xi_mmu_clean_set(opt_u("clean_n", g_frames))) {
+		xi_mmu_lend(1, 160);
+		stress_pass("lendstress", opt_u("lend_seconds", 20), swapmb,
+			    seed + 211u, audit_every, stop_at_bad);
+		xi_mmu_lend(1, 0);
+		for (int i = 0; i < 200 && xi_mmu_lent(); ++i)
+			plat_sleep_ms(10);
+		check(g_lend_most >= 32u && !xi_mmu_lent(),
+		      "lend: up to %u frames lent, %u left at the end",
+		      (unsigned int)g_lend_most, (unsigned int)xi_mmu_lent());
+		check(!g_lend_stuck,
+		      "lend: every frame asked for came back (%u did not)",
+		      (unsigned int)g_lend_stuck);
+		xi_mmu_lend(0, 0);
+		xi_mmu_clean_set(0);
+		check(nbad() == bad0, "lend: no mismatch (%u)",
+		      (unsigned int)(nbad() - bad0));
 		bad0 = nbad();
 	}
 

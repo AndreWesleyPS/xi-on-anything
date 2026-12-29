@@ -59,6 +59,8 @@ void xi_ls_parse(struct XiLSettings *s, const char *text);
 size_t xi_ls_write(const struct XiLSettings *s, char *out, size_t cap);
 void xi_ls_data_dir(const struct XiLSettings *s, char *out, size_t cap);
 const char *xi_ls_host(const struct XiLSettings *s);
+/* The game folder is on the USB drive. */
+int xi_ls_on_usb(const struct XiLSettings *s);
 /* The Wii's game settings, wii.reg beside the game folder (sd:/xi/wii.reg). */
 void xi_ls_reg_path(const struct XiLSettings *s, char *out, size_t cap);
 /*
@@ -177,6 +179,7 @@ enum {
 	XI_LR_REMEMBER,
 	XI_LR_WIDE,
 	XI_LR_FPS,
+	XI_LR_PLACE, /* the game folder's device: the SD card or USB */
 	XI_LR_GAME,
 	XI_LR_UPDATE, /* disabled when the updater is not linked */
 	XI_LR_EXIT,
@@ -212,8 +215,8 @@ extern const char *const xi_lk_special_names[XI_LK_SPECIALS];
  * The screen's layout in the launcher's 640 x 480 column. launcher_wii.c
  * draws at these, and the pointer hits them.
  */
-#define XI_LM_TOP 96 /* the menu's first row */
-#define XI_LM_PITCH 28 /* its rows' spacing */
+#define XI_LM_TOP 92 /* the menu's first row */
+#define XI_LM_PITCH 26 /* its rows' spacing */
 #define XI_LM_X0 40
 #define XI_LM_X1 600
 #define XI_LK_X 45 /* the keyboard's keys */
@@ -226,7 +229,7 @@ struct XiLauncher {
 	int screen; /* XI_LSCR_* */
 	int cursor; /* the menu's row */
 	int dirty; /* the settings differ from the card's copy */
-	int have_usb; /* usb: is mounted, the game folder's other place */
+	int have_usb; /* usb: is mounted */
 	int have_update; /* the updater is linked */
 	int usb_missing; /* the game came back without its USB drive */
 	/*

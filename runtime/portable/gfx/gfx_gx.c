@@ -944,9 +944,9 @@ int gfx_init(void *sdl_window, int vsync)
 	{
 		const char *kb = getenv("FFXI_GX_DYN_KB");
 
-		if (kb)
-			wl_d3d8_set_dynarrays_kb(
-				(uint32_t)strtoul(kb, NULL, 10));
+		/* only the first few frames draw from it, 564 KB at most */
+		wl_d3d8_set_dynarrays_kb(kb ? (uint32_t)strtoul(kb, NULL, 10) :
+					      512u);
 	}
 	{
 		const char *kb = getenv("FFXI_GX_VBC_KB");

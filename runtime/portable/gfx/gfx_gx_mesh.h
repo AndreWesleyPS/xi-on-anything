@@ -93,20 +93,29 @@ static void mesh_span(const uint32_t *w, uint32_t n, struct MeshHead *h)
 	}
 }
 
-/* the mesh's vertices as host words */
-static const uint32_t *mesh_words(const GfxDraw *d, const uint8_t *base,
-				  uint32_t stride, uint32_t n,
-				  struct MeshHead *h)
+static struct MeshFrom mesh_from(const GfxDraw *d)
+{
+	return (struct MeshFrom){
+		.position = (uint32_t)d->u.offset[GFX_R_POSITION],
+		.normal = (uint32_t)d->u.offset[GFX_R_NORMAL],
+		.color = (uint32_t)d->u.offset[GFX_R_DIFFUSE],
+		.texcoord = (uint32_t)d->u.offset[GFX_R_TEXCOORD0],
+		.has_normal = d->vs.el[GFX_R_NORMAL].used != 0,
+		.has_color = d->vs.el[GFX_R_DIFFUSE].used != 0,
+		.has_texcoord = d->vs.el[GFX_R_TEXCOORD0].used != 0,
+	};
+}
+
+/* the mesh's vertices as host words, and what they span in h if there is one */
+static const uint32_t *mesh_words(const struct MeshFrom *f, int lit,
+				  const uint8_t *base, uint32_t stride,
+				  uint32_t n, struct MeshHead *h)
 {
 	static uint32_t words[MESH_VERTS * MESH_WORDS];
-	const GfxVsKey *v = &d->vs;
-	const int nrm = v->el[GFX_R_NORMAL].used,
-		  rgb = v->el[GFX_R_DIFFUSE].used,
-		  tex = v->el[GFX_R_TEXCOORD0].used;
-	const uint32_t po = (uint32_t)d->u.offset[GFX_R_POSITION],
-		       no = (uint32_t)d->u.offset[GFX_R_NORMAL],
-		       co = (uint32_t)d->u.offset[GFX_R_DIFFUSE],
-		       to = (uint32_t)d->u.offset[GFX_R_TEXCOORD0];
+	const int nrm = f->has_normal, rgb = f->has_color,
+		  tex = f->has_texcoord;
+	const uint32_t po = f->position, no = f->normal, co = f->color,
+		       to = f->texcoord;
 	uint32_t *w = words;
 
 	for (uint32_t i = 0; i < n; ++i, w += MESH_WORDS, base += stride) {
@@ -121,9 +130,11 @@ static const uint32_t *mesh_words(const GfxDraw *d, const uint8_t *base,
 		w[7] = tex ? mesh_word(base + to) : 0;
 		w[8] = tex ? mesh_word(base + to + 4) : 0;
 	}
-	memset(h, 0, sizeof(*h));
-	if (v->lighting && n)
-		mesh_span(words, n, h);
+	if (h) {
+		memset(h, 0, sizeof(*h));
+		if (lit && n)
+			mesh_span(words, n, h);
+	}
 	return words;
 }
 
@@ -247,16 +258,22 @@ static struct ZgxOwn *mesh_find(const uint8_t *base, const struct GfxBuf *b,
 static int mesh_send(const GfxDraw *d, const uint8_t *base, uint32_t stride,
 		     uint32_t prim, uint32_t n)
 {
+	const struct MeshFrom from = mesh_from(d);
 	struct MeshHead h;
-	const uint32_t *w = mesh_words(d, base, stride, n, &h);
+	const uint32_t *w =
+		mesh_words(&from, d->vs.lighting != 0, base, stride, n, &h);
 	WlD3d8External e;
 	const int r = mesh_begin(d, &h, &e);
+	uint32_t tag;
 
 	if (r <= 0)
 		return -r;
+	fxk_check(d);
 	mesh_arrays(&e, w);
+	tag = wl_d3d8_external_tag(g_dev);
 	wl_d3d8_external_send_direct(g_dev, &e, prim, n);
 	wl_d3d8_external_end(g_dev);
+	fxk_make(d, d->kept, tag, &e);
 	g_mesh.sent++;
 	g_mesh.sent_verts += n;
 	return 1;
@@ -298,7 +315,7 @@ static int mesh_draw(const GfxDraw *d, const struct GfxBuf *b,
 		wl_d3d8_external_end(g_dev);
 		g_mesh.draws += (uint32_t)r;
 		if (r) {
-			fxk_make(d, own->gl.tag, &e);
+			fxk_make(d, d->kept, own->gl.tag, &e);
 			return 1;
 		}
 		/* another layout than it was made for */
@@ -313,7 +330,9 @@ static int mesh_draw(const GfxDraw *d, const struct GfxBuf *b,
 	}
 	g_mesh.makes++;
 
-	const uint32_t *w = mesh_words(d, base, stride, n, &h);
+	const struct MeshFrom from = mesh_from(d);
+	const uint32_t *w =
+		mesh_words(&from, d->vs.lighting != 0, base, stride, n, &h);
 
 	r = mesh_begin(d, &h, &e);
 	if (r <= 0)

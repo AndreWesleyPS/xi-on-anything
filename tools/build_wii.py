@@ -479,7 +479,7 @@ def check_paired_singles(objs):
 # which keep what is in flight for the watchdog and count failed allocations.
 WRAPS = ('IOS_Open', 'IOS_Close', 'IOS_Seek', 'IOS_Read', 'IOS_Write',
          'IOS_Ioctl', 'IOS_Ioctlv', 'malloc', 'calloc', 'realloc', 'memalign',
-         'aligned_alloc', 'free', '_sbrk_r')
+         'aligned_alloc', 'free', '_sbrk_r', 'SYS_Report')
 
 
 def paged_at(elf):
@@ -2788,7 +2788,9 @@ FXDRAW_ROOTS = ('f_10055330', 'f_100552b0', 'f_100553b0', 'f_10045e80',
                 'f_1003e940', 'f_100409b0', 'f_10056210', 'f_100470f0',
                 'f_100368c0', 'f_1006ca50', 'f_1006d080', 'f_1006e520',
                 'f_1006ceb0', 'f_1006d530', 'f_1006e560', 'f_1006ca60',
-                'f_102f243b', 'f_1003f6b0')
+                'f_102f243b', 'f_1003f6b0', 'f_1003ef40', 'f_10043eb0',
+                'f_10043fb0', 'f_10063a90', 'f_1003edd0', 'f_1006cfa0',
+                'f_100744b0')
 
 
 def fxdraw_test(a):

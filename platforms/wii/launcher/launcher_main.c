@@ -115,6 +115,15 @@ int xl_net_up(void)
 	return r;
 }
 
+int xl_usb_mount(void)
+{
+	int ok = fatMountSimple("usb", &__io_usbstorage);
+
+	if (ok)
+		xl_logf("[launcher] usb: mounted");
+	return ok;
+}
+
 static int power_asked(void)
 {
 	return __atomic_load_n(&g_power, __ATOMIC_RELAXED);

@@ -112,6 +112,19 @@ extern char xi_heap1_start[] __attribute__((weak));
 int xi_mmu_commit(uint32_t ea, uint32_t size);
 void xi_mmu_decommit(uint32_t ea, uint32_t size);
 int xi_mmu_committed(uint32_t ea);
+/*
+ * The host's idle memory as frames (page_lend.h), up to cap of them. Call it
+ * once the drivers have started. xi_mmu_lent counts them.
+ */
+#define XI_MMU_LEND_MAX 2560u
+void xi_mmu_lend(int on, uint32_t cap);
+uint32_t xi_mmu_lent(void);
+/*
+ * For the heap: the lowest lent byte, and a request that none is left below
+ * end. 0 when that takes over ms: the pager can wait on the card for seconds.
+ */
+uintptr_t xi_mmu_lend_low(void);
+int xi_mmu_lend_back(uintptr_t end, uint32_t ms);
 /* Whether touching ea's page needs no card read: framed, or packed. */
 int xi_mmu_resident(uint32_t ea);
 

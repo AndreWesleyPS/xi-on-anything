@@ -616,6 +616,12 @@ static uint32_t g_presents; /* the frames shown */
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static uint8_t g_effect_draw; /* d3d8_host_effect */
 static uint64_t g_kept_key; /* the effect draw's state (d3d8_fxkeep.h) */
+static uint64_t g_kept_own; /* or that of a lit piece of the town */
+static uint32_t g_kept_same; /* changes of a state no such name covers */
+static inline int kept_leaves_out(uint32_t i)
+{
+	return i == 60 || i == 34 || (i >= 36 && i <= 38);
+}
 #endif
 
 static void ws_frame(void)
@@ -2629,6 +2635,7 @@ static inline void st_rs(State *s, uint32_t i, uint32_t v)
 		else
 			g_pb_sgen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		g_kept_same += kept_leaves_out(i);
 		if (rs_is_r(i))
 			rs_in_zp(i) && !(g_hoist_mut & ZPM_ZGEN_OUT) ?
 				R_BUMP() :
@@ -4781,17 +4788,18 @@ static void static_buffer_init(Obj *b)
 }
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-enum { SETTLE_FRAMES = 4, SETTLE_TRIES = 3 };
+enum { SETTLE_FRAMES = 4, SETTLE_DOUBLES = 6 };
 
 /*
  * The effects' meshes are in buffers declared dynamic, but written once. Left
  * alone for a few frames such a buffer is as a static one, until it is written
- * again.
+ * again. The game uses them again for other effects, so each time it must be
+ * left alone for longer, but never for ever.
  */
 static void settle_buffer(Obj *b)
 {
-	if (b->gbuf || !b->size || b->unsettled >= SETTLE_TRIES ||
-	    g_presents - b->write_frame < SETTLE_FRAMES)
+	if (b->gbuf || !b->size ||
+	    g_presents - b->write_frame < SETTLE_FRAMES << b->unsettled)
 		return;
 	b->gbuf = gfx_buf_create(b->size);
 	b->gbuf_dirty = 1;
@@ -4804,7 +4812,8 @@ static void unsettle_buffer(Obj *b)
 		return;
 	gfx_buf_destroy(b->gbuf);
 	b->gbuf = NULL;
-	b->unsettled++;
+	if (b->unsettled < SETTLE_DOUBLES)
+		b->unsettled++;
 }
 #endif
 
@@ -10182,11 +10191,14 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		UI_FLUSH(D3D8_UB_DRAW);
 		PB_FLUSH();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-		if (!g_effect_draw || indices || up_data ||
-		    !kept_draw(prim, count, start))
-#endif
+		if (indices || up_data || !kept_draw(prim, count, start))
 			draw_packet(prim, count, start, indices, index_size,
 				    up_data, up_stride, n);
+		g_kept_own = 0;
+#else
+		draw_packet(prim, count, start, indices, index_size, up_data,
+			    up_stride, n);
+#endif
 	}
 	if (gfx_profiling)
 		gfx_prof_front(gfx_now_ns() - t0);
@@ -10709,6 +10721,7 @@ static void draw_packet_now(uint32_t prim, uint32_t count, uint32_t start,
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	d->effect = g_effect_draw;
 	d->kept = g_effect_draw ? g_kept_key : 0;
+	d->kept_own = g_kept_own;
 #endif
 	if (g_drawkinds)
 		d->kind = drawkind_of_stack(g_cap_esp);

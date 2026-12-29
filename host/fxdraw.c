@@ -6,6 +6,7 @@
  *  - 100465f0 and 10047100, the states before and after OnDraw;
  *  - 10045b50, YmElem::GetScreenMatrix;
  *  - 1003e940, YmMmdElem::OnDraw: sprites;
+ *  - 1003ef40, YmVuAnmElem::OnDraw: clouds of sprites, a tree's sparks;
  *  - 100409b0, YmVumElem::OnDraw: map models (10181e90) and the effects'
  *    own meshes (10040030).
  *
@@ -78,6 +79,8 @@ enum {
 	G_ZBIAS_AFTER = 0x105ece58,
 	G_ZBIAS = 0x10627728,
 	G_ENV = 0x10627d5c,
+	G_CLOUD_AT = 0x10479824, /* the vertex a cloud writes next */
+	G_CLOUD_TURN = 0x10479d84,
 	G_RING = 0x104799fc, /* vertices written at each draw, 24 bytes each */
 	G_D3DX_MUL = 0x103ca2cc,
 };
@@ -90,6 +93,7 @@ enum {
 	AT_PRE_DRAW_NONE = 0x100368c0,
 	AT_ONDRAW_SPRITE = 0x1003e940,
 	AT_ONDRAW_MODEL = 0x100409b0,
+	AT_ONDRAW_CLOUD = 0x1003ef40,
 	AT_ONDRAW_LAMP = 0x10056210,
 	AT_ONDRAW_SHIMMER = 0x10042500,
 	AT_ONDRAW_NONE = 0x100470f0,
@@ -105,6 +109,7 @@ enum {
 	SYS_VIEW_XY = 0xc10,
 	SYS_SCREEN = 0xb10, /* the projection to the screen */
 	SYS_GFX = 0xdc8,
+	SYS_STEP = 0xeb0, /* the frame's time */
 	SYS_DEVICE = 0xebc,
 	GFX_DEVICE = 0xc,
 	GFX_SCENE = 0x194, /* the world's target as a texture */
@@ -148,6 +153,25 @@ enum {
 	E_UV_SET = 0x17b,
 	E_TRANS = 0x188,
 	E_AMOUNT = 0x194, /* a shimmer's offset */
+	E_CLOUD = 0x194, /* a cloud's VuParticleInfo */
+	E_CLOUD_TILT = 0x144, /* a wave in its texture */
+	E_CLOUD_MADE = 0x1dc,
+	E_CLOUD_MESH = 0x1dd,
+	E_CLOUD_EACH = 0x229, /* vertices of a frame of the sprite */
+	E_CLOUD_SHAPES = 0x22d, /* four corners a frame */
+};
+
+/* VuParticleInfo */
+enum {
+	C_POINTS = 0x00, /* a list of places, or none */
+	C_TIME = 0x04,
+	C_POINT = 0x14, /* the list's place to use, -1 any */
+	C_ACCEL = 0x18,
+	C_GRAVITY = 0x28,
+	C_SPARKS = 0x40, /* place, direction and speed of each */
+	C_COUNT = 0x44,
+	C_FLAGS = 0x46,
+	C_THINNED = 20, /* from so many on, fewer by the settings */
 };
 
 #define ST_BILLBOARD 0x1u
@@ -171,15 +195,17 @@ enum fxd_fn {
 	FN_RING_TAKE,
 	FN_RING_LOCK,
 	FN_RING_DONE,
+	FN_CLOUD_LOCK,
 	FN_COUNT
 };
 static const uint32_t g_fn_at[FN_COUNT] = { 0x1018a110, 0x1018a150, 0x10002d80,
 					    0x1000ca00, 0x10043e20, 0x10043f40,
-					    0x10043fb0 };
+					    0x10043fb0, 0x10043eb0 };
 static GuestFn g_fn[FN_COUNT];
 
 static int g_on;
 static int g_shimmer = 1; /* FFXI_FXDRAW_SHIMMER=0: the game's */
+static int g_cloud = 1; /* FFXI_FXDRAW_CLOUD=0: the game's */
 static struct FxDrawStats g_st;
 
 /* ---- states that wait for a draw ---- */
@@ -491,6 +517,16 @@ static void fxd_billboard(const struct fxd *f, uint32_t e, uint32_t st)
 	}
 }
 
+/* A generator's matrix with no place. */
+static void fxd_generator_turn(uint32_t to, uint32_t ref)
+{
+	fxd_copy(to, ref, 12);
+	wr32(to + 0x30, 0);
+	wr32(to + 0x34, 0);
+	wr32(to + 0x38, 0);
+	wr32(to + 0x3c, 0x3f800000u);
+}
+
 /* YmElem::GetScreenMatrix: the element's world matrix. */
 static void fxd_world(const struct fxd *f, uint32_t e, uint32_t st)
 {
@@ -519,11 +555,7 @@ static void fxd_world(const struct fxd *f, uint32_t e, uint32_t st)
 		if (ref) {
 			const uint32_t m = fxd_spare(f);
 
-			fxd_copy(m, ref, 12);
-			wr32(m + 0x30, 0);
-			wr32(m + 0x34, 0);
-			wr32(m + 0x38, 0);
-			wr32(m + 0x3c, 0x3f800000u);
+			fxd_generator_turn(m, ref);
 			fxd_product(w, e + E_LOCAL, m);
 			fxd_product(w, w, cam);
 		} else {
@@ -833,7 +865,8 @@ static void fxd_still_texture(const struct fxd *f)
 
 /* ---- sprites ---- */
 
-static void fxd_sprite(struct fxd *f, uint32_t e, uint32_t st)
+/* 1003e7b0 */
+static void fxd_sprite_states(uint32_t e, uint32_t st)
 {
 	static const struct fxd_set head[] = {
 		{ TSS(0, 1), 5 }, { TSS(0, 2), 1 }, { TSS(0, 3), 2 },
@@ -842,6 +875,20 @@ static void fxd_sprite(struct fxd *f, uint32_t e, uint32_t st)
 		{ TSS(2, 1), 1 }, { TSS(2, 4), 1 }, { 0x89, 0 },
 		{ 0x1c, 0 },	  { 0x30, 0 },	    { 0x0e, 0 },
 	};
+
+	ALL(head);
+	if (st & ST_PLAIN) {
+		fxd_want(TSS(0, 4), 2);
+	} else {
+		fxd_want(TSS(0, 4), 5);
+		fxd_want(TSS(0, 6), 2);
+	}
+	fxd_want(TSS(1, 4), rd8(e + E_MODE) == 0x40 ? 3 : 6);
+	fxd_want(0x3c, rd32(A_(G_COLOUR)));
+}
+
+static void fxd_sprite(struct fxd *f, uint32_t e, uint32_t st)
+{
 	const uint32_t handle = rd32(e + E_MODEL), model = deref(handle);
 	const uint32_t mesh = rd32(model + 0x3c);
 	const int32_t frames = (int16_t)rd16(model + 0x32);
@@ -854,17 +901,183 @@ static void fxd_sprite(struct fxd *f, uint32_t e, uint32_t st)
 	key = rd32(model + 0x44) + 4u * rd16(e + E_FRAME);
 	res = rd32(model + 0x38);
 	fxd_texture(res ? fxd_object(res) : 0);
-	ALL(head);
-	if (st & ST_PLAIN) {
-		fxd_want(TSS(0, 4), 2);
-	} else {
-		fxd_want(TSS(0, 4), 5);
-		fxd_want(TSS(0, 6), 2);
-	}
-	fxd_want(TSS(1, 4), rd8(e + E_MODE) == 0x40 ? 3 : 6);
-	fxd_want(0x3c, rd32(A_(G_COLOUR)));
+	fxd_sprite_states(e, st);
 	fxd_triangles(f, mesh, (uint32_t)(int32_t)(int16_t)rd16(key + 2),
 		      (uint32_t)((int32_t)(int16_t)rd16(key) * 2));
+}
+
+/* ---- clouds of sprites (1003ef40, with 10063a90 and 1003edd0) ---- */
+
+/*
+ * A sprite drawn many times, as sparks or snow. The game works out each one's
+ * place by its age and writes its corners into the cloud's own buffer.
+ */
+
+/* From the world to the cloud: the view's inverse turned by its generator. */
+static void fxd_cloud_turn(struct fxd *f, uint32_t ref, float *turn)
+{
+	static uint32_t view[16];
+	static float inverse[16];
+	uint32_t now[16];
+	float to[16];
+
+	fxd_words(now, f->sys + SYS_VIEW_FIXED, 16);
+	if (memcmp(now, view, sizeof(now))) {
+		memcpy(view, now, sizeof(now));
+		memcpy(inverse, now, sizeof(now));
+		fxd_invert(inverse);
+	}
+	fxd_load(to, ref, 12);
+	to[12] = to[13] = to[14] = 0.0f;
+	to[15] = 1.0f;
+	for (unsigned int i = 0; i < 16; i += 4)
+		for (unsigned int j = 0; j < 4; j++) {
+			double s = 0.0 + (double)to[i] * inverse[j];
+
+			s += (double)to[i + 1] * inverse[4 + j];
+			s += (double)to[i + 2] * inverse[8 + j];
+			s += (double)to[i + 3] * inverse[12 + j];
+			turn[i + j] = (float)s;
+		}
+}
+
+/* Where a spark is after t (the loop of 10063a90). */
+static void fxd_spark(float *to, const float *s, float t, float half,
+		      float accel, const float *fall)
+{
+	const float xa = (float)((double)half * s[3] * accel);
+	const float ya = (float)((double)half * s[4] * accel);
+	const double za = (double)(float)((double)half * s[5]) * accel;
+	const float yv = (float)((double)t * s[7]);
+	const float zv = (float)((double)t * s[8]);
+	const float zf = (float)((double)zv + fall[2]);
+	const float x = (float)((double)t * s[6] + fall[0] + s[0]);
+	const float y = (float)((double)yv + fall[1] + s[1]);
+	const float z = (float)((double)s[2] + zf);
+
+	to[0] = (float)((double)x + xa);
+	to[1] = (float)((double)y + ya);
+	to[2] = (float)(z + za);
+}
+
+static int32_t fxd_cloud_count(struct fxd *f, uint32_t c)
+{
+	const int32_t n = (int16_t)rd16(c + C_COUNT);
+	double some;
+
+	if (n < C_THINNED)
+		return n;
+	fxd_call(f, FN_DENSITY, 0, 0x10063aad, NULL, 0);
+	some = fpop(f->g);
+	return rd8(c + C_FLAGS) & 1 ? (int32_t)(some * n * 0.5) : n;
+}
+
+/* The corners of every spark, six vertices of 36 bytes each. */
+static void fxd_cloud_fill(struct fxd *f, uint32_t e, uint32_t to, int32_t n)
+{
+	/* a corner's first vertex, and its second */
+	static const uint8_t at[4][2] = {
+		{ 0, 1 }, { 2, 2 }, { 3, 3 }, { 4, 5 }
+	};
+	const uint32_t c = e + E_CLOUD, points = deref(rd32(c + C_POINTS));
+	const float t = rdf32(c + C_TIME), accel = rdf32(c + C_ACCEL);
+	const float half = (float)((double)t * t * 0.5);
+	float shape[12], fall[3], turn[16], world[16], more[3], where[3];
+	uint32_t from = rd32(c + C_SPARKS);
+
+	fxd_load(shape, rd32(e + E_CLOUD_SHAPES) + 48u * rd16(e + E_FRAME), 12);
+	fxd_load(fall, c + C_GRAVITY, 3);
+	for (unsigned int i = 0; i < 3; i++)
+		fall[i] = (float)((double)half * fall[i]);
+	if (points)
+		fxd_load(
+			more,
+			points + 0x30 +
+				16u * (rd32(c + C_POINT) % rd32(points + 0x30) +
+				       1u),
+			3);
+	fxd_cloud_turn(f, fxd_ref(e), turn);
+	fxd_load(world, e + E_WORLD, 16);
+	memcpy(where, world + 12, sizeof(where));
+	for (; n > 0; n--, from += 36, to += 6 * 36) {
+		float s[9], p[3];
+
+		fxd_load(s, from, 9);
+		fxd_spark(p, s, t, half, accel, fall);
+		for (unsigned int i = 0; points && i < 3; i++)
+			p[i] = (float)((double)p[i] + more[i]);
+		fxd_place(world + 12, turn, p);
+		for (unsigned int i = 0; i < 3; i++)
+			world[12 + i] =
+				(float)((double)world[12 + i] + where[i]);
+		for (unsigned int i = 0; i < 4; i++) {
+			float v[3];
+
+			fxd_place(v, world, shape + 3 * i);
+			for (unsigned int j = 0; j < 3; j++) {
+				wrf32(to + 36u * at[i][0] + 4u * j, v[j]);
+				wrf32(to + 36u * at[i][1] + 4u * j, v[j]);
+			}
+		}
+	}
+	wr32(A_(G_CLOUD_AT), to);
+}
+
+static void fxd_cloud(struct fxd *f, uint32_t e, uint32_t st)
+{
+	const uint32_t model = deref(rd32(e + E_MODEL));
+	const uint32_t mesh = e + E_CLOUD_MESH, each = rd32(e + E_CLOUD_EACH);
+	const uint32_t res = rd32(model + 0x38);
+	const float t = rdf32(e + E_CLOUD + C_TIME);
+	const int32_t n = fxd_cloud_count(f, e + E_CLOUD);
+	uint32_t a[2] = { 0, each };
+
+	fxd_texture(res ? fxd_object(res) : 0);
+	if ((int32_t)rd16(e + E_FRAME) >= (int16_t)rd16(model + 0x32))
+		wr16(e + E_FRAME, 0);
+	a[0] = rd16(e + E_FRAME) * each;
+	fxd_call(f, FN_CLOUD_LOCK, mesh, 0x1003f198, a, 2);
+	wr32(A_(G_CLOUD_AT), f->g->eax);
+	if (n) {
+		if (f->g->eax)
+			fxd_cloud_fill(f, e, f->g->eax, n);
+		wrf32(e + E_CLOUD + C_TIME,
+		      (float)((double)rdf32(f->sys + SYS_STEP) + t));
+	}
+	fxd_call(f, FN_RING_DONE, mesh, 0x1003f1b9, NULL, 0);
+	fxd_want(0x0e, 0);
+	if (!n) {
+		/* The game leaves the turn for whatever cloud is next. */
+		const uint32_t taken = rd32(f->math + MATH_TAKEN);
+		const uint32_t m = rd32(f->math + MATH_POOL + 4 * taken + 4);
+
+		fxd_generator_turn(m, fxd_ref(e));
+		wr32(A_(G_CLOUD_TURN), m);
+		return;
+	}
+	wr32(A_(G_CLOUD_TURN), 0);
+	fxd_sprite_states(e, st);
+	fxd_xf_at(XF_WORLD, f->math + MATH_IDENT);
+	if (!rd32(mesh + 4))
+		return;
+	fxd_shader(rd32(mesh + 0x18));
+	fxd_stream(rd32(mesh + 4), rd32(mesh + 0x20));
+	if (fxd_faded(f))
+		g_st.faded++;
+	else
+		fxd_draw(f, 0x10043e12, 5, rd32(mesh + 0xc) + 1,
+			 (uint32_t)n * 4 - 2);
+}
+
+/* Not its first draw, which makes its buffer, nor one of the rare kinds. */
+static int fxd_cloud_ours(uint32_t e)
+{
+	const uint32_t c = e + E_CLOUD;
+
+	return g_cloud && rd8(e + E_CLOUD_MADE) &&
+	       rdf32(e + E_CLOUD_TILT) == 0.0f && fxd_ref(e) &&
+	       (int16_t)rd16(c + C_COUNT) >= 0 &&
+	       (!rd32(c + C_POINTS) || (int32_t)rd32(c + C_POINT) >= 0);
 }
 
 /* ---- the shimmer of heat (YmDistProgElem::OnDraw, 10042500) ---- */
@@ -1222,6 +1435,9 @@ static void fxd_on_draw(struct fxd *f, uint32_t e, uint32_t st, uint32_t slot)
 			fxd_model(f, e, st);
 		else
 			fxd_mesh(f, e, st);
+	} else if (slot == A_(AT_ONDRAW_CLOUD)) {
+		if (rd32(e + E_MODEL))
+			fxd_cloud(f, e, st);
 	} else if (slot == A_(AT_ONDRAW_SHIMMER)) {
 		fxd_shimmer(f, e);
 	} else if (slot == A_(AT_ONDRAW_LAMP)) {
@@ -1295,6 +1511,8 @@ static enum FxDrawWhy fxd_why(uint32_t e, uint32_t st, uint32_t vt)
 		made = rd8(e + E_MAP_MODEL) ?
 			       fxd_made(0x104798f4, 1, 0x1047986c) :
 			       fxd_mesh_made(e, st);
+	else if (slot == A_(AT_ONDRAW_CLOUD) && fxd_cloud_ours(e))
+		made = fxd_sprite_made(e, st);
 	else if (slot == A_(AT_ONDRAW_SHIMMER) && g_shimmer)
 		made = rd32(A_(G_RING)) != 0;
 	else if (slot != A_(AT_ONDRAW_LAMP) && slot != A_(AT_ONDRAW_NONE))
@@ -1785,8 +2003,10 @@ static int fxd_resolve(void)
 		g_fn[i] = rt_lookup_any(g_fn_at[i] + RD);
 		if (!g_fn[i] && i < FN_RING_TAKE)
 			return 0;
-		if (!g_fn[i])
+		if (!g_fn[i] && i != FN_CLOUD_LOCK)
 			g_shimmer = 0;
+		if (!g_fn[i] && i >= FN_RING_DONE)
+			g_cloud = 0;
 	}
 	return 1;
 }
@@ -1816,6 +2036,8 @@ void fxdraw_setup(void)
 #if defined(HAVE_FXDRAW)
 	v = getenv("FFXI_FXDRAW_SHIMMER");
 	g_shimmer = !v || !*v || atoi(v) > 0;
+	v = getenv("FFXI_FXDRAW_CLOUD");
+	g_cloud = !v || !*v || atoi(v) > 0;
 #endif
 #if defined(HAVE_FXDRAW) && defined(XI_WII_GAME_TEST)
 	v = getenv("FFXI_FXDRAW_DRY");

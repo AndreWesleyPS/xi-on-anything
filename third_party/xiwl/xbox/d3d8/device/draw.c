@@ -3746,24 +3746,24 @@ bool wl_d3d8_external_gathered(const WlD3d8Device *dev) {
 // layout's words gathered from the caller's arrays, in the chunks emit_index sends (a strip's next two vertices again)
 
 // the arrays' sources in the layout's order (0: an array the layout sends missing, or a stride not of whole words)
-static uint32_t ext_direct_from(const WlD3d8External *a, WlGxDirectGather *g) {
+static uint32_t direct_from(const WlD3d8External *a, bool normal, bool color, uint32_t stages, WlGxDirectGather *g) {
     uint32_t k = 0, n;
 
     if (a == NULL || a->position == NULL || (a->position_stride & 3u) != 0 ||
-        (g_ext.d_normal && (a->normal == NULL || (a->normal_stride & 3u) != 0)) ||
-        (g_ext.d_color && (a->color == NULL || (a->color_stride & 3u) != 0)) ||
-        (g_ext.d_stages != 0 && (a->texcoord == NULL || (a->texcoord_stride & 3u) != 0))) {
+        (normal && (a->normal == NULL || (a->normal_stride & 3u) != 0)) ||
+        (color && (a->color == NULL || (a->color_stride & 3u) != 0)) ||
+        (stages != 0 && (a->texcoord == NULL || (a->texcoord_stride & 3u) != 0))) {
         return 0;
     }
     g[k++] = (WlGxDirectGather){(const uint32_t *)a->position, a->position_stride / 4u, 3u};
-    if (g_ext.d_normal) {
+    if (normal) {
         g[k++] = (WlGxDirectGather){(const uint32_t *)a->normal, a->normal_stride / 4u, 3u};
     }
-    if (g_ext.d_color) {
+    if (color) {
         g[k++] = (WlGxDirectGather){(const uint32_t *)a->color, a->color_stride / 4u, 1u};
     }
     for (n = 0; n < D3D8_STAGES; n++) {
-        if (g_ext.d_stages & (1u << n)) {
+        if (stages & (1u << n)) {
             if (k >= WL_GX_DIRECT_GATHER_MAX) {
                 return 0;
             }
@@ -3771,6 +3771,10 @@ static uint32_t ext_direct_from(const WlD3d8External *a, WlGxDirectGather *g) {
         }
     }
     return k;
+}
+
+static uint32_t ext_direct_from(const WlD3d8External *a, WlGxDirectGather *g) {
+    return direct_from(a, g_ext.d_normal, g_ext.d_color, g_ext.d_stages, g);
 }
 
 static bool ext_direct_prims(WlD3d8Device *dev, uint32_t prim, uint32_t count, Prims *p) {
@@ -3848,6 +3852,25 @@ void wl_d3d8_external_send_direct(WlD3d8Device *dev, const WlD3d8External *array
     dev->dstats.ext_direct_sent++;
     dev->dstats.ext_indices += p.n;
     dev->stats.vertices += p.n;
+}
+
+uint32_t wl_d3d8_external_tag(const WlD3d8Device *dev) {
+    (void)dev;
+    return g_ext.open ? ext_direct_tag() : 0u;
+}
+
+bool wl_d3d8_fxkeep_send(WlD3d8Device *dev, uint32_t tag, const WlD3d8External *arrays, uint32_t prim, uint32_t count) {
+    WlGxDirectGather from[WL_GX_DIRECT_GATHER_MAX];
+    uint32_t nfrom;
+    Prims p;
+
+    if ((prim != 5u && prim != 6u) || !prims_shape(dev, prim, count, &p) || wl_gx_direct_list_shape() == 0 ||
+        (nfrom = direct_from(arrays, tag & 1u, tag >> 1 & 1u, tag >> 2 & 0xFu, from)) == 0) {
+        return false;
+    }
+    ext_direct_emit(&p, from, nfrom);
+    dev->dstats.ext_direct_sent++;
+    return true;
 }
 
 void wl_d3d8_external_end(WlD3d8Device *dev) {

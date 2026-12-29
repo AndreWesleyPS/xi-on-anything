@@ -71,6 +71,43 @@ static inline void fxd_product(uint32_t out, uint32_t a, uint32_t b)
 		wrf32(out + 4u * i, m[i]);
 }
 
+/* The game's inverse, in place (1006cfa0). */
+static inline void fxd_invert(float *m)
+{
+	for (unsigned int k = 0; k < 4; k++) {
+		const double p = m[5 * k];
+		const double inv = 1.0 / (p == 0.0 ? (double)1e-5f : p);
+
+		for (unsigned int j = 0; j < 4; j++)
+			m[4 * k + j] = (float)(inv * m[4 * k + j]);
+		m[5 * k] = (float)inv;
+		for (unsigned int i = 0; i < 4; i++) {
+			const double f = m[4 * i + k];
+
+			if (i == k)
+				continue;
+			for (unsigned int j = 0; j < 4; j++)
+				m[4 * i + j] =
+					j == k ? (float)-(f * inv) :
+						 (float)(m[4 * i + j] -
+							 f * m[4 * k + j]);
+		}
+	}
+}
+
+/* A place by a matrix (1006d530). */
+static inline void fxd_place(float *to, const float *m, const float *v)
+{
+	const double x = v[0], y = v[1], z = v[2];
+
+	for (unsigned int j = 0; j < 3; j++) {
+		double s = z * m[8 + j] + y * m[4 + j];
+
+		s += x * m[j];
+		to[j] = (float)(s + m[12 + j]);
+	}
+}
+
 /* The sides of the view a corner is outside of. */
 static inline unsigned int fxd_sides(double x, double y, double z, double w)
 {

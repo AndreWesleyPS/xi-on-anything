@@ -21,6 +21,8 @@
 #include "app_wii.h"
 #include "guest.h"
 #include "gwin.h"
+#include <ogc/system.h>
+
 #include "heap_watch.h"
 #include "mmu_wii.h"
 #include "plat.h"
@@ -476,6 +478,30 @@ static void test_reap(void)
 }
 
 /* --- files --- */
+/*
+ * A text no buffer can be had for: SYS_Report cuts it, and the block after its
+ * first buffer keeps its newline bytes.
+ */
+static void test_report(void)
+{
+	char *hole = malloc(256);
+	char *next = malloc(2720);
+	uint32_t bad = 0;
+
+	if (!hole || !next) {
+		check(0, "report: memory for the test");
+		return;
+	}
+	memset(next, '\n', 2720);
+	free(hole);
+	SYS_Report("%*s\n", 100000000, "x");
+	for (uint32_t i = 0; i < 2720u; ++i)
+		bad += next[i] != '\n';
+	check(!bad,
+	      "report: a text too long for the heap leaves other blocks alone");
+	free(next);
+}
+
 static void test_files(void)
 {
 	const char *dir = XI_WII_DIR "/plat-test.d";
@@ -618,6 +644,7 @@ int main(int argc, char **argv)
 	test_files();
 	test_wait();
 	test_reap();
+	test_report();
 	test_memory();
 	test_code();
 	if (xi_mmu_ready() &&

@@ -384,6 +384,7 @@ typedef struct GfxDraw {
 	uint8_t kind; /* GFX_KIND_*, with FFXI_GX_DRAWKINDS; 0 not known */
 	uint8_t effect; /* an effect's own mesh (d3d8_host_effect) */
 	uint64_t kept; /* a name for its state (struct GfxKept), 0 none */
+	uint64_t kept_own; /* that of a town's piece, but for its light */
 #endif
 	int32_t zbias; /* D3DRS_ZBIAS */
 	uint32_t stencil_ref;
@@ -500,11 +501,17 @@ struct GfxKept {
 	uint64_t key;
 	const float *wv, *proj;
 	const uint32_t *vp;
-	const struct GfxBuf *buf;
+	const struct GfxBuf *buf; /* NULL: one the game writes as it draws, */
+	const void *data; /* and these are the vertices */
 	uint32_t at, stride, prim, count, factor;
+	uint32_t fog[4]; /* start, end and density as float bits, colour */
 	int fresh; /* something else was drawn, or the target changed, since */
 };
 int gfx_kept_draw(const struct GfxKept *q);
+struct D3d8OwnLight;
+/* A lit piece of the town whose list has its light (gfx_gx_own.h). */
+int gfx_kept_own(const struct GfxKept *q, const struct GfxNative *x,
+		 const struct D3d8OwnLight *in);
 void gfx_draw(const GfxDraw *d);
 /* The camera and light of a frame's 3D scene, as the scene effects need them. */
 typedef struct GfxScene {

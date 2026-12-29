@@ -443,6 +443,7 @@ static const char *const g_labels[XI_LR_COUNT] = {
 	"Remember password",
 	"Widescreen",
 	"FPS counter",
+	"Game is on",
 	"Game folder",
 	"Check for updates",
 	"Exit to the loader",
@@ -491,6 +492,12 @@ void xi_l_row_value(const struct XiLauncher *l, int row, char *out, size_t cap)
 		break;
 	case XI_LR_FPS:
 		set(out, cap, s->fps ? "On" : "Off");
+		break;
+	case XI_LR_PLACE:
+		set(out, cap,
+		    !xi_ls_on_usb(s) ? "SD card" :
+		    l->have_usb	     ? "USB drive" :
+				       "USB drive (not found)");
 		break;
 	case XI_LR_GAME:
 		set(out, cap, s->game);
@@ -558,6 +565,11 @@ int xi_l_key_hit(int px, int py)
 		return XI_LK_ROWS * XI_LK_COLS +
 		       (px - XI_LK_X) / (XI_LK_COLS * XI_LK_W / XI_LK_SPECIALS);
 	return -1;
+}
+
+int xi_ls_on_usb(const struct XiLSettings *s)
+{
+	return !strncmp(s->game, "usb:/", 5);
 }
 
 void xi_l_init(struct XiLauncher *l, const struct XiLSettings *s, int have_usb,
@@ -642,23 +654,16 @@ static void change(struct XiLauncher *l, int row, int step)
 	case XI_LR_FPS:
 		s->fps = !s->fps;
 		break;
-	case XI_LR_GAME: {
+	case XI_LR_PLACE: {
+		/* The same folder on the other device. */
+		const char *to = xi_ls_on_usb(s) ? "sd:" : "usb:";
+		const char *rest = strstr(s->game, ":/");
 		char was[XI_L_PATH];
 
-		set(was, sizeof(was), s->game);
-		const char *to, *rest;
-
-		if (!strncmp(was, "sd:/", 4) && l->have_usb) {
-			to = "usb:/";
-			rest = was + 4;
-		} else if (!strncmp(was, "usb:/", 5)) {
-			to = "sd:/";
-			rest = was + 5;
-		} else
-			return;
+		set(was, sizeof(was), rest ? rest + 1 : XI_L_GAME_SD + 3);
 		set(s->game, sizeof(s->game), to);
-		copy(s->game + strlen(to), sizeof(s->game) - strlen(to), rest,
-		     strlen(rest));
+		copy(s->game + strlen(to), sizeof(s->game) - strlen(to), was,
+		     strlen(was));
 		break;
 	}
 	default:

@@ -479,15 +479,33 @@ static void menu(void)
 	xi_l_step(&l, XI_LI_LEFT, 0, 0, 0);
 	CHECK(!l.s.fps);
 
-	/* the game folder: sd: and usb: only when usb: is mounted */
-	go(&l, XI_LR_GAME);
-	xi_l_step(&l, XI_LI_RIGHT, 0, 0, 0);
-	STREQ(l.s.game, "sd:/xi/FINAL FANTASY XI");
-	l.have_usb = 1;
-	xi_l_step(&l, XI_LI_RIGHT, 0, 0, 0);
+	/* where the game is: A, Left or Right swap the SD card and USB */
+	go(&l, XI_LR_PLACE);
+	xi_l_row_value(&l, XI_LR_PLACE, v, sizeof(v));
+	STREQ(v, "SD card");
+	l.dirty = 0;
+	xi_l_step(&l, XI_LI_A, 0, 0, 0);
 	STREQ(l.s.game, "usb:/xi/FINAL FANTASY XI");
+	CHECK(l.dirty && l.screen == XI_LSCR_MENU);
+	xi_l_row_value(&l, XI_LR_PLACE, v, sizeof(v));
+	STREQ(v, "USB drive (not found)");
+	l.have_usb = 1;
+	xi_l_row_value(&l, XI_LR_PLACE, v, sizeof(v));
+	STREQ(v, "USB drive");
 	xi_l_step(&l, XI_LI_LEFT, 0, 0, 0);
 	STREQ(l.s.game, "sd:/xi/FINAL FANTASY XI");
+	/* a folder of the player's own keeps its name */
+	snprintf(l.s.game, sizeof(l.s.game), "usb:/games/FFXI");
+	xi_l_step(&l, XI_LI_RIGHT, 0, 0, 0);
+	STREQ(l.s.game, "sd:/games/FFXI");
+	/* one with no device goes to the usual folder */
+	snprintf(l.s.game, sizeof(l.s.game), "FFXI");
+	xi_l_step(&l, XI_LI_RIGHT, 0, 0, 0);
+	STREQ(l.s.game, "usb:/xi/FINAL FANTASY XI");
+	/* the folder's own row only edits */
+	go(&l, XI_LR_GAME);
+	xi_l_step(&l, XI_LI_RIGHT, 0, 0, 0);
+	STREQ(l.s.game, "usb:/xi/FINAL FANTASY XI");
 	/* edited: an empty folder goes back to the default */
 	xi_l_step(&l, XI_LI_A, 0, 0, 0);
 	while (l.ktext[0])

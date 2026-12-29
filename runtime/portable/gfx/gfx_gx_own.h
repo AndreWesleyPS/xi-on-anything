@@ -8,6 +8,12 @@
 #include "gxzone.h"
 #include "zgx_own.h"
 
+/* gfx_gx_fxkeep.h's */
+static void fxk_make(const struct GfxDraw *d, uint64_t key, uint32_t tag,
+		     struct WlD3d8External *e);
+static void fxk_check(const struct GfxDraw *d);
+static void fxk_check_own(const struct GfxDraw *d);
+
 static struct ZgxOwnStore *g_own;
 
 /* pieces refused in the last frames: one that moves is not worth a list */
@@ -75,6 +81,19 @@ static struct ZgxOwn *own_record(const WlD3d8External *e, uint32_t prim,
 	return own;
 }
 
+static struct ZgxOwn *own_find(const struct D3d8OwnLight *in,
+			       const struct GfxNative *x, uint32_t prim,
+			       uint32_t n, uint32_t now, uint64_t *place,
+			       int *ours)
+{
+	if (!g_own)
+		return NULL;
+	*place = zgx_own_mix(in->place, x->vtx_key);
+	/* (its layout may be another than the town's own path's) */
+	*place = zgx_own_mix(*place, n << 8 | prim << 3 | 0x40u);
+	return zgx_own_find(g_own, *place, in->light, now, ours);
+}
+
 /*
  * A zone draw the device has just refused for its lights: 1 drawn, 0 the old
  * path. The state is set but for the lighting, which is off for the draw.
@@ -94,10 +113,7 @@ static int own_draw(const GfxDraw *d, uint32_t n, uint32_t prim)
 	if (!g_own || !d->vs.lighting || d->vs.specular || d->vs.rhw ||
 	    !d3d8_own_light(&in, x->box))
 		return 0;
-	place = zgx_own_mix(in.place, x->vtx_key);
-	/* (its layout may be another than the town's own path's) */
-	place = zgx_own_mix(place, n << 8 | prim << 3 | 0x40u);
-	own = zgx_own_find(g_own, place, in.light, now, &ours);
+	own = own_find(&in, x, prim, n, now, &place, &ours);
 	if (!own) {
 		if (!ours && !own_stays(place, now))
 			return 0;
@@ -107,6 +123,7 @@ static int own_draw(const GfxDraw *d, uint32_t n, uint32_t prim)
 					  w, n, NULL))
 			return 0;
 	}
+	fxk_check_own(d);
 	rs(WL_D3D8_RS_LIGHTING, 0);
 	L.lighting = 0;
 	zone_external(x, &e);
@@ -114,8 +131,11 @@ static int own_draw(const GfxDraw *d, uint32_t n, uint32_t prim)
 		return 0;
 	if (!own)
 		own = own_record(&e, prim, n, w, place, in.light, now);
+	fxk_check(d);
 	done = own && wl_d3d8_external_call(g_dev, &own->gl);
 	wl_d3d8_external_end(g_dev);
+	if (done)
+		fxk_make(d, d->kept_own, own->gl.tag, &e);
 	if (own && !done)
 		zgx_own_drop(g_own, own);
 	g_own_n.draws += done;
