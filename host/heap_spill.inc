@@ -229,32 +229,39 @@ static void heap_live_freed(uint32_t b)
  * FFXI_MCB_ASK, which the maker adds and clears. A block may live in any
  * heap: the game frees it by its neighbours alone, and the zone-change
  * visitor walks every heap. Compaction moves blocks inside one heap and is
- * left alone. Elem into Data is not taken: the effects' allocator has its
- * own fallback. FFXI_HEAP_SPILL=0 turns it off.
+ * left alone. FFXI_HEAP_SPILL=0 turns it off.
+ *
+ * An Elem block with no room goes to Extend too, since Data blocks may be
+ * what fills Elem. Some callers have no fallback: the weather's crashes. These
+ * blocks are small and may use most of what Extend keeps for its own.
  */
 #define EXTEND_KEEP (4u << 20)
+#define EXTEND_KEEP_ELEM (1u << 20)
 extern GuestFn rt_wrap_mcb_upper, rt_wrap_mcb_lower;
 extern const GuestFn rt_orig_mcb_upper, rt_orig_mcb_lower;
-static uint32_t g_spilled[HEAPS_LIVE], g_spill_failed;
+static uint32_t g_spilled[HEAPS_LIVE], g_spill_failed, g_elem_spilled;
 /* The Data block being made is better off in Extend (ps2load.inc). */
 static RT_TLS int t_extend_first;
+/* A Data block is being asked of another heap. */
+static RT_TLS int t_lending;
 
 /*
  * The count is checked by a walk before the first loan, when Extend holds a
- * few blocks, and before a refusal, every 10 s at most: the game hangs then.
+ * few blocks, every second at most. Then before a refusal, every 10 s at most:
+ * the game hangs then.
  */
-static int extend_has_room(uint32_t bytes)
+static int extend_has_room(uint32_t bytes, uint32_t keep)
 {
 	static uint64_t walked;
 	uint32_t size = rd32(FFXI_HEAP_RANGES + 8u * HEAP_EXTEND + 4u) -
 			rd32(FFXI_HEAP_RANGES + 8u * HEAP_EXTEND);
-	uint64_t want = (uint64_t)bytes + EXTEND_KEEP, now;
+	uint64_t want = (uint64_t)bytes + keep, now;
 
 	if (g_live[HEAP_EXTEND].lent &&
 	    g_live[HEAP_EXTEND].bytes + want <= size)
 		return 1;
 	now = rt_monotonic_ns() / 1000000ull;
-	if (!g_live[HEAP_EXTEND].lent || now - walked >= 10000u) {
+	if (now - walked >= (g_live[HEAP_EXTEND].lent ? 10000u : 1000u)) {
 		double mb[4];
 
 		walked = now;
@@ -265,15 +272,25 @@ static int extend_has_room(uint32_t bytes)
 }
 
 /* Asks heap k through maker fn, which comes back through its wrap. */
-static uint32_t spill_to(uint32_t k, uint32_t fn, uint32_t ask,
+static uint32_t heap_ask(uint32_t k, uint32_t fn, uint32_t ask,
 			 const uint32_t *args)
 {
 	uint32_t a[4] = { args[0], rd32(FFXI_HEAP_RANGES + 8u * k),
 			  rd32(FFXI_HEAP_RANGES + 8u * k + 4u), args[3] };
-	uint32_t b;
 
 	wr32(FFXI_MCB_ASK, ask);
-	b = guest_call(fn, 4, a);
+	return guest_call(fn, 4, a);
+}
+
+/* The same for a Data block, which the heap then lends. */
+static uint32_t spill_to(uint32_t k, uint32_t fn, uint32_t ask,
+			 const uint32_t *args)
+{
+	uint32_t b;
+
+	t_lending = 1;
+	b = heap_ask(k, fn, ask, args);
+	t_lending = 0;
 	if (b)
 		g_live[k].lent += mcb_bytes(b);
 	return b;
@@ -291,7 +308,7 @@ static void heap_spill(Guest *g, GuestFn *slot, GuestFn orig, GuestFn self)
 		uint32_t b = 0;
 
 		t_extend_first = 0;
-		if (extend_has_room(ask + 2u * a[0]))
+		if (extend_has_room(ask + 2u * a[0], EXTEND_KEEP))
 			b = spill_to(HEAP_EXTEND, FFXI_WRAP_MCB_UPPER, ask, a);
 		if (b) {
 			rt_return(g, b, 0);
@@ -302,10 +319,17 @@ static void heap_spill(Guest *g, GuestFn *slot, GuestFn orig, GuestFn self)
 	rt_wrap_next(slot, orig, self, g);
 	if (g->eax)
 		heap_live_made(g->eax);
-	if (g->eax || a[3] || a[1] != rd32(FFXI_HEAP_RANGES))
+	if (g->eax || a[3] || t_lending)
+		return;
+	if (a[1] == rd32(FFXI_HEAP_RANGES + 8u * HEAP_ELEM) &&
+	    extend_has_room(ask + 2u * a[0], EXTEND_KEEP_ELEM)) {
+		g->eax = heap_ask(HEAP_EXTEND, FFXI_WRAP_MCB_UPPER, ask, a);
+		g_elem_spilled += g->eax != 0;
+	}
+	if (a[1] != rd32(FFXI_HEAP_RANGES))
 		return;
 	g->eax = spill_to(HEAP_ELEM, FFXI_WRAP_MCB_LOWER, ask, a);
-	if (!g->eax && extend_has_room(ask + 2u * a[0])) {
+	if (!g->eax && extend_has_room(ask + 2u * a[0], EXTEND_KEEP)) {
 		k = HEAP_EXTEND;
 		g->eax = spill_to(k, FFXI_WRAP_MCB_UPPER, ask, a);
 		g_kinds_due |= g->eax != 0;

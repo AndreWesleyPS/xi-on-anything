@@ -312,6 +312,18 @@ int main(void)
 	printf("full: %u blocks, %u in Elem, %u in Extend, %u refused\n", n,
 	       g_spilled[HEAP_ELEM], g_spilled[HEAP_EXTEND], g_spill_failed);
 
+	/* the weather's block, which the game does not check, fits as well */
+	uint32_t small[64];
+
+	for (uint32_t i = 0; i < 64; ++i) {
+		small[i] = ask(0xac, 2);
+		CHECK(small[i]);
+	}
+	CHECK(g_elem_spilled);
+	for (uint32_t i = 0; i < 64; ++i)
+		give(small[i]);
+	counts_match();
+
 	/* Extend's own asks still fit */
 	uint32_t big = ask(OWN_MAX, 4);
 
@@ -342,7 +354,7 @@ int main(void)
 	}
 	g_live[HEAP_EXTEND].bytes = EXT_BYTES;
 	g_ms += 11000;
-	CHECK(extend_has_room(4096));
+	CHECK(extend_has_room(4096, EXTEND_KEEP));
 
 	/* the zone change */
 	while (n)
