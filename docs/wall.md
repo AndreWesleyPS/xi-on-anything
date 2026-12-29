@@ -1,0 +1,75 @@
+# The wall
+
+One window that shows several games. Each game is still a program of its
+own, so one that crashes takes nothing else down. It is a prototype and
+runs on macOS only.
+
+## Try it
+
+Build it with `python3 tools/build_posix.py wall`, then start it:
+
+```bash
+build/wall --name main
+```
+
+Start each game with `FFXI_WALL=<wall>:<key>`. The key names the game's
+tile, so give each account its own:
+
+```bash
+FFXI_WALL=main:alice build/host64 --game <FFXI folder> --server <name>
+```
+
+The order does not matter. A game with no wall for 10 seconds opens its own
+window, and goes back into the wall once there is one.
+
+## The active game
+
+The active game has a bright border. It gets the keyboard and the mouse.
+
+| Keys | |
+| --- | --- |
+| Ctrl+<code>&#96;</code> | Next game |
+| Ctrl+Shift+<code>&#96;</code> | Previous game |
+| Cmd+1 to Cmd+9 | That game |
+| Cmd+Return | Grid, or one big and the rest small |
+
+A click on another game makes it active. That click does not reach the game.
+Keys still held are released in the old game first.
+
+Change a key with `--key next=ctrl+tab`. The names are `next`, `previous`,
+`layout` and `game`. `game` takes only the modifiers, such as
+`--key game=ctrl+alt`. macOS may use Cmd+<code>&#96;</code> itself.
+
+## When something goes wrong
+
+| What happens | What you see |
+| --- | --- |
+| A game crashes | Its last picture, dimmed, with Restart and Close. If it was the active game, no game gets input until you choose one. |
+| A game freezes | After 5 seconds: Wait, or Force restart. The wall never ends a game by itself. |
+| The wall crashes | The games play on. A new wall gets them back in the same places. |
+| The wall is closed | Each game opens its own window. |
+
+Restart needs `--restart <program>`. The wall runs it with the tile's key,
+and it starts the game again with the same `FFXI_WALL`. Without it the tile
+offers only Close.
+
+## How it works
+
+- `host/wall/wall_game.m` is the game's side. The game draws into one of
+  three pictures both programs can see (IOSurface).
+- `host/wall/main.c` is the wall. It copies each new picture and gives the
+  game's back, so a tile keeps its last picture after a crash.
+- `host/wall/link.h` lists the messages between them.
+- A game never waits long for the wall, and the wall never waits for a game.
+
+## Not done yet
+
+- Starting the wall from the launcher, and its Restart button.
+- Gamepads.
+- Windows and Linux.
+
+## Tests
+
+`python3 tools/build_posix.py walltest` tests the layouts and the order of
+games. For live tests, `--background --commands` opens no window and reads
+commands from standard input. `command()` in `main.c` lists them.

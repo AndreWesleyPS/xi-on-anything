@@ -187,6 +187,7 @@ static id<MTLDevice> made(int kind, const char *what)
 }
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
+const struct gfx_share *gfx_share;
 static SDL_MetalView g_view;
 static int g_bc; /* the GPU samples BC (DXT): every Mac, and M-series iPads */
 static struct {
@@ -14211,8 +14212,19 @@ void gfx_present(GfxTex *bb)
 #if !TARGET_OS_IPHONE
 			bench_setup();
 			int covered_shown = 0;
+			uint64_t share_id = 0;
+			int shared = 0;
 
-			if (bench_skip()) {
+			if (gfx_share) {
+				gfx_cpu_enter(GFX_CPU_ACQUIRE);
+				out = (id<MTLTexture>)gfx_share->target(
+					g_dev, bb->w, bb->h, &share_id);
+				gfx_cpu_leave(GFX_CPU_ACQUIRE);
+				shared = out != nil;
+			}
+			if (shared) {
+				gfx_present_holds = 0;
+			} else if (bench_skip()) {
 				out = bench_target();
 				gfx_present_holds = 0;
 			} else {
@@ -14370,6 +14382,12 @@ void gfx_present(GfxTex *bb)
 					[cmd() presentDrawable:drawable];
 				else if (drawable)
 					present_at(drawable, gfx_present_at_ns);
+				if (shared)
+					[cmd() addCompletedHandler:^(
+						       id<MTLCommandBuffer> c) {
+						(void)c;
+						gfx_share->ready(share_id);
+					}];
 #endif
 				bb->used = g_serial;
 			}

@@ -517,14 +517,14 @@ static int vk_scancode(int vk)
 static int vk_down(int vk)
 {
 	int n = 0;
-	const bool *ks = SDL_GetKeyboardState(&n);
+	const bool *ks = user32_keys(&n);
 	switch (vk) {
 	case 0x01:
 	case 0x02:
 	case 0x04:
 	case 0x05:
 	case 0x06: {
-		SDL_MouseButtonFlags b = SDL_GetMouseState(NULL, NULL);
+		SDL_MouseButtonFlags b = user32_mouse(NULL, NULL);
 		int sdl = vk == 1 ? SDL_BUTTON_LEFT :
 			  vk == 2 ? SDL_BUTTON_RIGHT :
 			  vk == 4 ? SDL_BUTTON_MIDDLE :
@@ -584,7 +584,8 @@ XI_FFI int32_t GetCursorPos(WPOINT *p)
 	if (w) {
 		float gx, gy;
 		int wx, wy;
-		SDL_GetGlobalMouseState(&gx, &gy);
+
+		user32_global_mouse(&gx, &gy);
 		SDL_GetWindowPosition(w, &wx, &wy);
 		float sx, sy;
 		scale(w, &sx, &sy);
@@ -592,7 +593,7 @@ XI_FFI int32_t GetCursorPos(WPOINT *p)
 		p->x = wx + (int32_t)mx, p->y = wy + (int32_t)my;
 		return 1;
 	}
-	SDL_GetMouseState(&mx, &my);
+	user32_mouse(&mx, &my);
 	p->x = (int32_t)mx, p->y = (int32_t)my;
 	return 1;
 }

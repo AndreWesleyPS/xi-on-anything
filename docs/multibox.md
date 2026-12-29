@@ -102,6 +102,10 @@ at a time, nothing here locks or merges.
 A game reads its settings when it starts, so most changes made in one window
 reach the others at their next start.
 
+## One window for all games
+
+On a Mac the wall shows every game in one window: see [wall.md](wall.md).
+
 ## Tests
 
 - `python3 tools/build_posix.py svctest` runs `tests/svc/ipc_test.c`, with

@@ -186,6 +186,9 @@
 #include "mod_list.h"
 #include "svc/mods.h"
 #include "svc/xi.h"
+#ifdef XI_WALL
+#include "wall/wall_game.h"
+#endif
 #ifdef __SWITCH__
 #include "../platforms/switch/nx_bridge.h"
 #elif defined(__EMSCRIPTEN__)
@@ -2625,6 +2628,9 @@ int main(int argc, char **argv)
 {
 #ifdef FFXI_WII
 	xi_levers_boot();
+#endif
+#ifdef XI_WALL
+	wall_game_init();
 #endif
 	for (int i = 1; i < argc; ++i)
 		if (!strcmp(argv[i], "--features")) {

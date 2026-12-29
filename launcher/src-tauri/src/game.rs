@@ -643,8 +643,22 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
     match status.code() {
         Some(0) => Ok("The game exited.".into()),
         Some(c) => Err(format!("The game exited with code {c}. The log is at {}.", log_path.display())),
+        None if crashed(&status) => Err(format!("The game crashed. The log is at {}.", log_path.display())),
         None => Ok("The game was stopped.".into()),
     }
+}
+
+/// Whether a fault ended the game, and not someone who stopped it.
+#[cfg(unix)]
+fn crashed(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    // SIGHUP, SIGINT, SIGKILL, SIGTERM
+    status.signal().is_some_and(|s| ![1, 2, 9, 15].contains(&s))
+}
+
+#[cfg(not(unix))]
+fn crashed(_: &std::process::ExitStatus) -> bool {
+    false
 }
 
 /// The passwords and code typed for a sign-in, as the provider gets them.
@@ -773,6 +787,16 @@ mod tests {
 
     fn paths() -> Paths {
         Paths { config_dir: "cfg".into(), log_dir: "log".into(), host: "host64".into(), base_registry: "ffxi.reg".into() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fault_is_a_crash_and_a_stop_is_not() {
+        let ended = |signal: &str| std::process::Command::new("sh").args(["-c", &format!("kill -{signal} $$")]).status().unwrap();
+        assert!(crashed(&ended("SEGV")));
+        assert!(crashed(&ended("ABRT")));
+        assert!(!crashed(&ended("KILL")));
+        assert!(!crashed(&ended("TERM")));
     }
 
     #[cfg(unix)]

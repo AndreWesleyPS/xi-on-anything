@@ -521,7 +521,8 @@ static int hook(const void *ev, int ww, int wh)
 	}
 	case SDL_EVENT_MOUSE_WHEEL: {
 		float mx, my;
-		SDL_GetMouseState(&mx, &my);
+
+		user32_mouse(&mx, &my);
 		return mouse(0x20A, mx, my, (int)(e->wheel.y * 120));
 	}
 	case SDL_EVENT_KEY_DOWN:
