@@ -220,6 +220,18 @@ pub fn extends_lsb() -> bool {
         .is_some_and(|a| a.iter().any(|k| k == "lsb"))
 }
 
+/// Whether the provider holds a session for each account, rather than one in all.
+pub fn many_sessions() -> bool {
+    loaded().is_some_and(|l| l.manifest["sessions"] == "many")
+}
+
+/// Ends the sessions no longer in use: all but those of the accounts in `keep`.
+pub fn sign_out_others(keep: &[String]) {
+    if many_sessions() {
+        let _ = call("signout", json!({ "keep": keep }));
+    }
+}
+
 pub fn available() -> bool {
     loaded().is_some()
 }

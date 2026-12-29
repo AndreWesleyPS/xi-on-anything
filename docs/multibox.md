@@ -5,9 +5,8 @@ between games on one computer: macOS, Windows, Linux and Steam Deck.
 
 ## Playing
 
-Start each account from the launcher's list. Each gets its own window. A
-PlayOnline account plays beside private server ones, but not beside another
-PlayOnline account.
+Start each account from the launcher's list. Each gets its own window.
+PlayOnline and private server accounts can play side by side.
 
 In any window, `/multibox` (or `/mb`) does this:
 

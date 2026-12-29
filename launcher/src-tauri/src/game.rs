@@ -82,14 +82,17 @@ impl Running {
         Ok(())
     }
 
-    /// The provider's account that is starting or in the game. A provider holds one session
-    /// (docs/provider.md), so there is one at most.
+    /// A provider's account that is starting or in the game, if any.
     pub fn provider_account(&self) -> Option<String> {
         self.games.lock().unwrap().iter().find(|(_, g)| g.provided.is_some()).map(|(id, _)| id.clone())
     }
 
-    /// Whether the account may sign in: another one's game may be playing on the provider's session.
+    /// Whether the account may sign in: another one's game may be playing on the provider's session,
+    /// when it holds only one (docs/provider.md).
     fn provider_free(&self, account: &Account) -> Result<(), String> {
+        if provider::many_sessions() {
+            return Ok(());
+        }
         let games = self.games.lock().unwrap();
         let other = games.iter().filter(|(id, _)| **id != account.id).find_map(|(_, g)| g.provided.clone());
         match other {
@@ -98,10 +101,17 @@ impl Running {
         }
     }
 
-    /// Whether a LandSandBoat sign-in may go through the provider too, which would end the session
-    /// of a provider's account in the game.
+    /// Whether a LandSandBoat sign-in may go through the provider too. One that holds a single
+    /// session would drop that of its account in the game.
     fn extend_lsb(&self) -> bool {
-        provider::extends_lsb() && self.provider_account().is_none()
+        provider::extends_lsb() && (provider::many_sessions() || self.provider_account().is_none())
+    }
+
+    /// Before an account signs in: signs out the ones that are neither it nor in the game.
+    fn drop_idle_sessions(&self, account_id: &str) {
+        let mut keep = playing(self);
+        keep.push(account_id.to_string());
+        provider::sign_out_others(&keep);
     }
 
     /// The game's log: host64.log, or host64-2.log and so on beside other games.
@@ -516,12 +526,13 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
         state(app, id, "signing-in", "Waiting for another account to start…");
     }
     let preparing = running.prepare();
+    running.drop_idle_sessions(id);
     if !account.is_lsb() {
         // the provider signs in and brings the install up to date first, and says how it goes. With
         // another game open it only checks: that game may be playing from these files
         let check_only = running.others(id);
         let begun = provider::call("play.begin", json!({ "account": account, "secrets": secrets(&req), "check_only": check_only }));
-        begun.map_err(|e| if check_only { format!("{e} If the game needs an update, quit the other games first.") } else { e })?;
+        begun?;
         if !gamever::host64_version(Path::new(&account.game_path))?.is_some() {
             return Err(format!(
                 "host64 cannot run this build of the game yet: FFXiMain.dll {} needs an xi-on-anything build update.",
@@ -661,6 +672,7 @@ pub fn login(app: &AppHandle, running: &Running, cfg: &LauncherConfig, req: &Lau
     let a = &req.account;
     let _preparing = running.prepare();
     running.provider_free(a)?;
+    running.drop_idle_sessions(&a.id);
     if a.is_lsb() {
         if a.login.is_empty() {
             return Err("The account has no account name.".into());

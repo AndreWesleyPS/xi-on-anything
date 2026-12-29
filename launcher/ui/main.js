@@ -473,9 +473,9 @@ window.addEventListener("focus", () => {
   refreshInstall(account());
 });
 
-// The provider lets its session go, unless one of its accounts is in the game on it
+// The provider lets the session go, unless it holds only one and an account is in the game on it
 function leave() {
-  if (!cfg.accounts.some((x) => isProv(x) && playing.has(x.id))) notify("leave");
+  if (PROV.manifest?.sessions === "many" || !cfg.accounts.some((x) => isProv(x) && playing.has(x.id))) notify("leave");
 }
 
 async function pick(id) {

@@ -32,6 +32,8 @@ window.xi = {
   on(event, fn) {
     (PROV.listeners[event] ||= []).push(fn);
   },
+  // ids of the accounts in the game (none on a phone, where the game takes the launcher's place)
+  playing: () => (typeof playing !== "undefined" ? [...playing] : []),
   toast: (msg, opts) => window.toast?.(msg, opts),
   setHooks(h) {
     Object.assign(PROV.hooks, h);
