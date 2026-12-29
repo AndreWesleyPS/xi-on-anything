@@ -1921,7 +1921,7 @@ static void save_fx(void)
 	if (slash)
 		*slash = 0, SDL_CreateDirectory(dir);
 	SDL_free(dir);
-	snprintf(tmp, sizeof tmp, "%s.new", path);
+	savefile_temp(tmp, sizeof(tmp), path);
 	PlatFile *lock = savefile_lock(path, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(path, "r");
 	FILE *out = fopen(tmp, "w");
@@ -1977,7 +1977,7 @@ static void save_display(void)
 	char tmp[1200], line[512];
 	if (!g_settings_reg[0])
 		return;
-	snprintf(tmp, sizeof tmp, "%s.new", g_settings_reg);
+	savefile_temp(tmp, sizeof(tmp), g_settings_reg);
 	PlatFile *lock = savefile_lock(g_settings_reg, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(
 		g_settings_reg,

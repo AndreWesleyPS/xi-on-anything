@@ -53,13 +53,23 @@ int savefile_save(struct savefile *s, struct savetext *t);
 /*
  * Keeps the other games out of the files in path's folder, for a read and
  * the write that follows it. Waits at most wait_ms, then returns NULL: carry
- * on without. Do not nest.
+ * on without, and write through savefile_temp. Do not nest.
  */
 PlatFile *savefile_lock(const char *path, uint32_t wait_ms);
 void savefile_unlock(PlatFile *lock);
 
-/* How long a save waits for the lock. It runs on the game thread. */
-#define SAVEFILE_WAIT_MS 200
+/*
+ * The file to write before it replaces path. Each game has its own, so two
+ * that write at once never mix their text.
+ */
+void savefile_temp(char *out, size_t n, const char *path);
+
+/*
+ * How long a save waits for the lock. It runs on the game thread, but the wait
+ * is a few ms unless the computer is so busy that the other game stands still
+ * in the middle of its save. Giving up then can undo that game's save.
+ */
+#define SAVEFILE_WAIT_MS 2000
 
 #ifdef __cplusplus
 }

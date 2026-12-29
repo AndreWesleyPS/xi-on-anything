@@ -314,7 +314,8 @@ static void save(const char *mapping)
 	if (!g_path[0])
 		return;
 	char tmp[1200], line[1024];
-	snprintf(tmp, sizeof tmp, "%s.new", g_path);
+
+	savefile_temp(tmp, sizeof(tmp), g_path);
 	PlatFile *lock = savefile_lock(g_path, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(g_path, "r");
 	FILE *out = fopen(tmp, "w");
