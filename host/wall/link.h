@@ -35,7 +35,6 @@ enum wall_type {
 	WALL_MOTION, /* x, y */
 	WALL_BUTTON, /* a button, d down; x, y */
 	WALL_WHEEL, /* dx, dy; x, y */
-	WALL_END, /* the player closed the wall: use an own window */
 };
 
 /* x and y go from 0 to 1 across and down the game's picture. */

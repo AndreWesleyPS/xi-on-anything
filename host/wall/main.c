@@ -49,6 +49,7 @@
 #define BAR 22
 
 #define COL_ACTIVE 0xE8C36AFF
+#define COL_ALL 0xE8743AFF
 #define COL_IDLE 0x2A2D34FF
 #define COL_BAD 0xC2503CFF
 #define COL_TEXT 0xE8E8ECFF
@@ -70,6 +71,7 @@ struct tile {
 	struct wall_reader in;
 	char key[WALL_KEY_MAX + 1], name[WALL_KEY_MAX + 1];
 	int place;
+	int front; /* it was told that it is in front */
 	int bye, restart; /* it said it ends; start it again once gone */
 	int was_active; /* when it crashed, and none was chosen since */
 	uint64_t since; /* when the state began */
@@ -88,9 +90,9 @@ struct tile {
 	int told_w, told_h; /* the view's size, as the game knows it */
 };
 
-enum action { NEXT, PREVIOUS, LAYOUT, GAME, ACTIONS };
+enum action { NEXT, PREVIOUS, LAYOUT, ALL, GAME, ACTIONS };
 static const char *const ACTION_NAMES[ACTIONS] = { "next", "previous", "layout",
-						   "game" };
+						   "all", "game" };
 /* GAME has no key of its own: 1 to 9 with its modifiers. */
 static struct {
 	SDL_Scancode key;
@@ -99,12 +101,14 @@ static struct {
 	{ SDL_SCANCODE_GRAVE, SDL_KMOD_CTRL },
 	{ SDL_SCANCODE_GRAVE, SDL_KMOD_CTRL | SDL_KMOD_SHIFT },
 	{ SDL_SCANCODE_RETURN, SDL_KMOD_GUI },
+	{ SDL_SCANCODE_B, SDL_KMOD_GUI },
 	{ SDL_SCANCODE_UNKNOWN, SDL_KMOD_GUI },
 };
 
 static struct tile g_tiles[TILES]; /* in the order they are shown */
 static int g_ntiles;
 static int g_active = -1, g_big;
+static int g_all; /* every game gets the keyboard and the mouse */
 static int g_chosen; /* the player chose the active game */
 static enum layout g_layout = LAYOUT_BIG;
 static SDL_Window *g_win;
@@ -187,6 +191,21 @@ static void focus(struct tile *t, int on)
 	send_to(t, &m);
 	memset(t->keys, 0, sizeof(t->keys));
 	t->buttons = 0;
+	t->front = on;
+}
+
+/* Whether the player's input goes to this game. */
+static int listens(int i)
+{
+	return live(i) && g_focused && (g_all || i == g_active);
+}
+
+/* Tell the games that begin or stop getting the input. */
+static void refocus(void)
+{
+	for (int i = 0; i < g_ntiles; ++i)
+		if (live(i) && g_tiles[i].front != listens(i))
+			focus(&g_tiles[i], listens(i));
 }
 
 /* i -1: no game gets the input. */
@@ -194,16 +213,13 @@ static void activate(int i)
 {
 	if (i == g_active || (i >= 0 && !live(i)))
 		return;
-	if (live(g_active))
-		focus(&g_tiles[g_active], 0);
 	g_active = i;
 	if (i >= 0) {
 		g_big = i;
 		for (int k = 0; k < g_ntiles; ++k)
 			g_tiles[k].was_active = 0;
-		if (g_focused)
-			focus(&g_tiles[i], 1);
 	}
+	refocus();
 	tell_places();
 }
 
@@ -286,6 +302,7 @@ static void gone(int i)
 	t->state = CRASHED;
 	t->since = now_ns();
 	t->have = 0, t->freed = 0, t->restart = 0, t->bye = 0;
+	t->front = 0;
 	if (i == g_active) {
 		/* typing must not land on another character by itself */
 		g_active = -1;
@@ -356,13 +373,12 @@ static void hello(int i, const struct wall_msg *m)
 		strlcpy(active_key, m->text, sizeof(active_key));
 	else if (g_active >= 0)
 		strlcpy(active_key, g_tiles[g_active].key, sizeof(active_key));
-	if (g_active >= 0 && strcmp(active_key, g_tiles[g_active].key))
-		focus(&g_tiles[g_active], 0);
 	g_active = -1;
 	qsort(g_tiles, (size_t)g_ntiles, sizeof(*g_tiles), by_place);
 	for (int k = 0; k < g_ntiles; ++k)
 		if (active_key[0] && !strcmp(g_tiles[k].key, active_key))
 			activate(k);
+	refocus();
 	tell_places();
 }
 
@@ -507,7 +523,7 @@ static void take_pictures(void)
 		if (t->dropped && t->fd >= 0) {
 			t->dropped = 0;
 			focus(t, 0);
-			if (!t->dropped && i == g_active && g_focused)
+			if (!t->dropped && listens(i))
 				focus(t, 1);
 		}
 		if (t->state == STARTING && now_ns() - t->since > START_NS)
@@ -553,6 +569,8 @@ static int hotkey(SDL_Scancode sc, uint16_t mods)
 		if (a == LAYOUT)
 			g_layout = g_layout == LAYOUT_GRID ? LAYOUT_BIG :
 							     LAYOUT_GRID;
+		else if (a == ALL)
+			g_all = !g_all, refocus();
 		else
 			step(a == NEXT ? 1 : -1);
 		return 1;
@@ -571,9 +589,31 @@ static void point(const struct tile *t, struct wall_msg *m)
 	m->y = t->view.h > 0 ? unit((g_my - t->view.y) / t->view.h) : 0;
 }
 
+/* To each game that gets the input. */
+static void send_all(const struct wall_msg *m)
+{
+	for (int i = 0; i < g_ntiles; ++i)
+		if (listens(i))
+			send_to(&g_tiles[i], m);
+}
+
+static void send_button(struct wall_msg *m)
+{
+	uint32_t bit = SDL_BUTTON_MASK(m->a);
+
+	point(&g_tiles[g_active], m);
+	for (int i = 0; i < g_ntiles; ++i) {
+		struct tile *t = &g_tiles[i];
+
+		if (!listens(i) || (!m->d && !(t->buttons & bit)))
+			continue;
+		t->buttons = m->d ? t->buttons | bit : t->buttons & ~bit;
+		send_to(t, m);
+	}
+}
+
 static void on_key(const SDL_KeyboardEvent *e)
 {
-	struct tile *t = live(g_active) ? &g_tiles[g_active] : NULL;
 	struct wall_msg m = { .type = WALL_KEY,
 			      .a = (int32_t)e->scancode,
 			      .b = (int32_t)e->key,
@@ -590,18 +630,22 @@ static void on_key(const SDL_KeyboardEvent *e)
 		g_swallowed[e->scancode] = 1;
 		return;
 	}
-	/* a release goes only to the game that saw the press */
-	if (!t || (!e->down && !t->keys[e->scancode]) ||
-	    (e->repeat && !t->keys[e->scancode]))
-		return;
-	t->keys[e->scancode] = e->down;
-	send_to(t, &m);
+	for (int i = 0; i < g_ntiles; ++i) {
+		struct tile *t = &g_tiles[i];
+
+		/* a release goes only to the games that saw the press */
+		if (!listens(i) ||
+		    ((!e->down || e->repeat) && !t->keys[e->scancode]))
+			continue;
+		t->keys[e->scancode] = e->down;
+		send_to(t, &m);
+	}
 }
 
 /* In parts that fit a message, never cutting a character. */
 static void on_text(const char *s)
 {
-	while (*s && live(g_active)) {
+	while (*s) {
 		struct wall_msg m = { .type = WALL_TEXT };
 		size_t n = strnlen(s, WALL_KEY_MAX);
 
@@ -610,7 +654,7 @@ static void on_text(const char *s)
 		if (!n)
 			return;
 		memcpy(m.text, s, n);
-		send_to(&g_tiles[g_active], &m);
+		send_all(&m);
 		s += n;
 	}
 }
@@ -640,11 +684,8 @@ static void on_button(int button, int down)
 	if (button < 1 || button > 31)
 		return;
 	if (!down) {
-		if (t && (t->buttons & SDL_BUTTON_MASK(button))) {
-			t->buttons &= ~SDL_BUTTON_MASK(button);
-			point(t, &m);
-			send_to(t, &m);
-		}
+		if (t)
+			send_button(&m);
 		return;
 	}
 	for (int i = 0; i < g_ntiles; ++i) {
@@ -662,11 +703,8 @@ static void on_button(int button, int down)
 			choose(i);
 			return;
 		}
-		if (t && rect_has(t->view, g_mx, g_my)) {
-			t->buttons |= SDL_BUTTON_MASK(button);
-			point(t, &m);
-			send_to(t, &m);
-		}
+		if (t && rect_has(t->view, g_mx, g_my))
+			send_button(&m);
 		return;
 	}
 }
@@ -679,8 +717,22 @@ static void on_pointer(enum wall_type type, float dx, float dy)
 	/* a drag goes on outside the tile */
 	if (!t || (!t->buttons && !rect_has(t->view, g_mx, g_my)))
 		return;
+	/* the same spot in each picture */
 	point(t, &m);
-	send_to(t, &m);
+	send_all(&m);
+}
+
+/*
+ * The player closed the window: its games end with it, at once. The launcher
+ * ends those that have not joined yet.
+ */
+static void close_all(void)
+{
+	printf("closed\n");
+	for (int i = 0; i < g_ntiles; ++i)
+		if (g_tiles[i].fd >= 0 && g_tiles[i].pid > 0)
+			kill(g_tiles[i].pid, SIGKILL);
+	g_running = 0;
 }
 
 static void on_event(const SDL_Event *e)
@@ -690,14 +742,13 @@ static void on_event(const SDL_Event *e)
 	switch (e->type) {
 	case SDL_EVENT_QUIT:
 	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-		g_running = 0;
+		close_all();
 		break;
 	case SDL_EVENT_WINDOW_FOCUS_GAINED:
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
 		g_focused = e->type == SDL_EVENT_WINDOW_FOCUS_GAINED;
 		memset(g_swallowed, 0, sizeof(g_swallowed));
-		if (live(g_active))
-			focus(&g_tiles[g_active], g_focused);
+		refocus();
 		break;
 	case SDL_EVENT_KEY_DOWN:
 	case SDL_EVENT_KEY_UP:
@@ -780,10 +831,12 @@ static void draw_tile(struct tile *t, int active, float s)
 			   t->state == CRASHED	? "Crashed" :
 			   bad			? "Not responding" :
 			   !t->shown		? "Starting" :
+			   g_all && active	? "Input goes to every game" :
 						  "";
+	uint32_t colour = g_all ? COL_ALL : active ? COL_ACTIVE : COL_IDLE;
 
 	memset(t->button, 0, sizeof(t->button));
-	view_fill(in, bad ? COL_BAD : active ? COL_ACTIVE : COL_IDLE);
+	view_fill(in, bad ? COL_BAD : colour);
 	in = (struct rect){ in.x + line, in.y + line, in.w - 2 * line,
 			    in.h - 2 * line };
 	view_fill(in, 0x101216FF);
@@ -932,7 +985,7 @@ static void print_state(void)
 {
 	static const char *const S[] = { "new", "live", "crashed", "starting" };
 
-	printf("state active=%d layout=%s", g_active,
+	printf("state active=%d all=%d layout=%s", g_active, g_all,
 	       g_layout == LAYOUT_BIG ? "big" : "grid");
 	for (int i = 0; i < g_ntiles; ++i) {
 		const struct tile *t = &g_tiles[i];
@@ -1001,7 +1054,7 @@ static void command(const char *line)
 	} else if (!strcmp(what, "state")) {
 		print_state();
 	} else if (!strcmp(what, "quit")) {
-		g_running = 0;
+		close_all();
 	} else if (sscanf(line, "%f %f", &x, &y) == 2) {
 		g_mx = x;
 		g_my = y;
@@ -1056,7 +1109,7 @@ static int usage(void)
 	fprintf(stderr,
 		"options: wall [--name NAME] [--restart PROGRAM]\n"
 		"            [--layout grid|big] [--size WxH]\n"
-		"            [--key next|previous|layout|game=KEYS]...\n"
+		"            [--key next|previous|layout|all|game=KEYS]...\n"
 		"            [--launcher] [--commands] [--background]\n");
 	return 2;
 }
@@ -1180,12 +1233,6 @@ int main(int argc, char **argv)
 			}
 			rest(listener);
 		}
-	}
-	for (int i = 0; i < g_ntiles; ++i) {
-		struct wall_msg m = { .type = WALL_END };
-
-		if (g_tiles[i].fd >= 0)
-			wall_send(g_tiles[i].fd, &m);
 	}
 	return 0;
 }

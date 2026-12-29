@@ -259,9 +259,6 @@ static void handle(const struct wall_msg *m, int *place, int *active)
 		atomic_store(&g_shown_w, m->c);
 		atomic_store(&g_shown_h, m->d);
 		break;
-	case WALL_END:
-		atomic_store(&g_on, 0);
-		break;
 	default:
 		if (g_in_tail - g_in_head < QUEUE)
 			g_in[g_in_tail++ % QUEUE] = *m;

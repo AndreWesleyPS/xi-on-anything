@@ -803,6 +803,15 @@ pub fn stop(running: &Running, account_id: &str) {
     }
 }
 
+/// The shared window was closed, and its games go with it.
+pub fn stop_on_wall(running: &Running) {
+    for game in running.games.lock().unwrap().values().filter(|g| g.on_wall) {
+        if let Some(child) = &game.child {
+            let _ = child.lock().unwrap().kill();
+        }
+    }
+}
+
 /// Whether any account is starting or in the game.
 pub fn is_running(running: &Running) -> bool {
     !running.games.lock().unwrap().is_empty()

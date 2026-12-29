@@ -778,6 +778,17 @@ listen("wall-state", ({ payload }) => {
   render();
 });
 
+// The player closed the window, which closes its games. The rest of a group does not start, and
+// the account that is signing in closes as soon as its game runs.
+let closeOnStart = null;
+listen("wall-closed", () => {
+  const id = groupRun?.now ?? wallRestart;
+  if (id && !playing.has(id)) closeOnStart = id;
+  restarts.length = 0;
+  wallRestart = null;
+  stopGroup();
+});
+
 // Restart on a game's tile there: it starts as from here, once its old game is over and nothing else
 // is starting. The launcher comes forward only when it needs a password or a code.
 const restarts = [];
@@ -872,6 +883,8 @@ listen("game-state", ({ payload }) => {
     if (phase !== "busy") busy("Installing the client", payload.message); // the bars follow install-progress
   } else if (payload.state === "running") {
     playing.add(id);
+    if (closeOnStart === id) invoke("stop", { accountId: id });
+    closeOnStart = null;
     if (wallRestart === id) wallRestart = null;
     phase = "select";
     render();

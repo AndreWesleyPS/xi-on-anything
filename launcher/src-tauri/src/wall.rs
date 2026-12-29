@@ -2,7 +2,7 @@
 //! tells its games where it is, and starts a game again when the player asks for that there.
 //!
 //! Only the Mac client carries it. The launcher writes commands to its stdin and reads "restart
-//! <account>" from its stdout. It outlives the launcher, as the games do.
+//! <account>" and "closed" from its stdout. It outlives the launcher, as the games do.
 
 use crate::game::{self, Running};
 use serde::Serialize;
@@ -106,6 +106,9 @@ pub fn open(app: &AppHandle, running: &Arc<Running>, program: &Path, log: &Path)
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             if let Some(account_id) = restart_wanted(&line) {
                 let _ = app.emit("wall-restart", account_id);
+            } else if line == "closed" {
+                game::stop_on_wall(&running);
+                let _ = app.emit("wall-closed", ());
             }
         }
         let crashed = child.wait().is_ok_and(|s| game::crashed(&s));
