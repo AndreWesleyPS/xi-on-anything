@@ -15,6 +15,7 @@
 #endif
 
 #include "../../runtime/portable/plat.h"
+#include "../../runtime/runtime.h"
 #include "../../runtime/portable/savefile.h"
 
 #define GAMES 4
@@ -200,6 +201,64 @@ static void lock_tests(const char *self, const char *dir)
 	need(wait_for(start(self, dir, "lock")) == 0, "closing frees it");
 }
 
+/* Holds the folder's lock for ms, and shows it has it with a file. */
+static int hold(int ms)
+{
+	char ready[1100];
+	PlatFile *lock = savefile_lock(g_path, SAVEFILE_WAIT_MS);
+	FILE *f;
+
+	snprintf(ready, sizeof(ready), "%s.held", g_path);
+	f = fopen(ready, "w");
+	if (f)
+		fclose(f);
+	plat_sleep_ms((uint32_t)ms);
+	savefile_unlock(lock);
+	return !lock;
+}
+
+/* A save while another game stands still for ms in the middle of its own. */
+static void slow_test(const char *self, const char *dir, int ms)
+{
+	struct savefile s = { "", NULL };
+	struct savetext t = text("");
+	char what[32], ready[1100];
+	uint64_t t0;
+	uint32_t waited;
+	PlatStat st;
+	proc_t p;
+
+	write_plain("other=1\n");
+	snprintf(ready, sizeof(ready), "%s.held", g_path);
+	remove(ready);
+	snprintf(what, sizeof(what), "hold%d", ms);
+	p = start(self, dir, what);
+	for (int i = 0; i < 1000 && !plat_stat(ready, &st); ++i)
+		plat_sleep_ms(5);
+	savefile_open(&s, g_path, &t);
+	t = text("mine=1\n");
+	t0 = rt_monotonic_ns();
+	need(savefile_save(&s, &t), "a save beside a slow game");
+	waited = (uint32_t)((rt_monotonic_ns() - t0) / 1000000);
+	need(waited >= (uint32_t)(ms < SAVEFILE_WAIT_MS ? ms / 2 :
+							  SAVEFILE_WAIT_MS),
+	     "it waits for the slow game");
+	need(!strcmp(read_plain(), "other=1\nmine=1\n"), "both games' lines");
+	need(wait_for(p) == 0, "the slow game had the lock");
+	remove(ready);
+	free(s.base);
+}
+
+/* Two games that write at once, neither with the lock. */
+static void temp_test(void)
+{
+	char mine[1100], plain[1100];
+
+	savefile_temp(mine, sizeof(mine), g_path);
+	snprintf(plain, sizeof(plain), "%s.tmp", g_path);
+	need(strcmp(mine, plain) != 0, "a temporary file of its own");
+}
+
 static void games_test(const char *self, const char *dir)
 {
 	static const char *const ID[GAMES] = { "0", "1", "2", "3" };
@@ -223,10 +282,15 @@ int main(int argc, char **argv)
 	if (argc < 2)
 		return 2;
 	snprintf(g_path, sizeof(g_path), "%s/savefile_test.cfg", argv[1]);
+	if (argc > 2 && !strncmp(argv[2], "hold", 4))
+		return hold(atoi(argv[2] + 4));
 	if (argc > 2)
 		return !strcmp(argv[2], "lock") ? try_lock() : play(argv[2]);
 	merge_tests();
 	lock_tests(argv[0], argv[1]);
+	temp_test();
+	slow_test(argv[0], argv[1], 600);
+	slow_test(argv[0], argv[1], SAVEFILE_WAIT_MS + 1000);
 	games_test(argv[0], argv[1]);
 	if (!g_fail)
 		printf("savefile_test: ok\n");

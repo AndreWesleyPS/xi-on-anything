@@ -5,6 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+#include "runtime.h"
 
 struct line {
 	const char *p, *section, *key;
@@ -265,6 +272,7 @@ PlatFile *savefile_lock(const char *path, uint32_t wait_ms)
 {
 	char name[1200];
 	size_t n = strlen(path);
+	uint64_t start;
 	PlatFile *f;
 
 	while (n && path[n - 1] != '/' && path[n - 1] != '\\')
@@ -273,8 +281,9 @@ PlatFile *savefile_lock(const char *path, uint32_t wait_ms)
 	f = plat_file_open(name, PLAT_READ | PLAT_WRITE | PLAT_CREATE);
 	if (!f)
 		return NULL;
-	for (uint32_t waited = 0; !plat_file_lock(f); waited += 5) {
-		if (waited >= wait_ms) {
+	start = rt_monotonic_ns();
+	while (!plat_file_lock(f)) {
+		if (rt_monotonic_ns() - start >= wait_ms * 1000000ull) {
 			fprintf(stderr, "[save] %s: held by another game\n",
 				name);
 			plat_file_close(f);
@@ -299,6 +308,15 @@ void savefile_unlock(PlatFile *lock)
 		plat_file_close(lock);
 }
 
+void savefile_temp(char *out, size_t n, const char *path)
+{
+#if PLAT_MANY_GAMES
+	snprintf(out, n, "%s.%lu.tmp", path, (unsigned long)getpid());
+#else
+	snprintf(out, n, "%s.tmp", path);
+#endif
+}
+
 void savefile_open(struct savefile *s, const char *path, struct savetext *t)
 {
 	snprintf(s->path, sizeof(s->path), "%s", path);
@@ -313,7 +331,7 @@ static int write_file(const char *path, const char *text)
 	FILE *f;
 	int ok;
 
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	savefile_temp(tmp, sizeof(tmp), path);
 	f = fopen(tmp, "w");
 	if (!f)
 		return 0;
@@ -328,8 +346,12 @@ static int write_file(const char *path, const char *text)
 	 * card never replaces a file.
 	 */
 	for (int i = 0; !plat_rename(tmp, path); ++i) {
-		if (i == 10)
+		if (i == 10) {
+			/* Without the old file, tmp is the only copy. */
+			if (PLAT_MANY_GAMES)
+				plat_unlink(tmp);
 			return 0;
+		}
 		if (PLAT_MANY_GAMES)
 			plat_sleep_ms(5);
 		else
