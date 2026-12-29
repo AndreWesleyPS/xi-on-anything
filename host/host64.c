@@ -244,6 +244,30 @@ static const char *feature_why(const char *id)
 	return "";
 }
 
+static void print_mod(int first, const char *section, const char *key,
+		      const char *title, const char *about, int on,
+		      const char *why)
+{
+	printf("%s\n  {\"section\": \"%s\", \"key\": \"%s\", \"title\": \"%s\",",
+	       first ? "" : ",", section, key, title);
+	printf(" \"about\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
+	       about ? about : "", on ? "true" : "false", why ? why : "");
+}
+
+/*
+ * The mods with a switch in mods.cfg, so the launcher can show it. on is what
+ * a mod is with no line there.
+ */
+static void print_mods(void)
+{
+	for (int i = 0; i < xi_nmods; ++i)
+		print_mod(!i, "mods", xi_mods[i].name, xi_mods[i].title,
+			  xi_mods[i].about, 1, xi_mods[i].off);
+	for (int i = 0; i < mods_count(); ++i)
+		print_mod(!i && !xi_nmods, "touch", mods_at(i)->key,
+			  mods_at(i)->name, mods_at(i)->help, 0, NULL);
+}
+
 /* host64 --features: the table as JSON, so a launcher can show what is off */
 static void print_features(void)
 {
@@ -261,6 +285,8 @@ static void print_features(void)
 	for (int i = 0; i < ngfx; ++i)
 		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\"}",
 		       i ? "," : "", gfx[i].id, gfx[i].title);
+	printf("\n], \"mods\": [");
+	print_mods();
 	printf("\n]}\n");
 }
 

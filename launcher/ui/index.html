@@ -304,16 +304,16 @@
       <span class="card-foot note">Saved per account: the picture behind this window while the account is selected.</span>
     </section>
 
-    <!-- addons: Ashita's and Windower's registries, the launcher's list of popular ones, and .zip
+    <!-- the game's own mods (mods.rs), and addons: Ashita's and Windower's registries, the launcher's list of popular ones, and .zip
          files or folders dropped on the sheet (addons.rs) -->
     <section id="sheet-addons" class="card addons-card" hidden>
       <div class="card-head"><span class="card-title">Addons</span><span id="addons-sub" class="dim small">Lua addons for the game; plugins (DLLs) don't run on it.</span><button class="link done">Done</button></div>
       <div class="addons-bar">
-        <div class="segmented addons-kinds"><button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button></div>
+        <div class="segmented addons-kinds"><button data-kind="mods">Mods</button><button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button></div>
       </div>
       <div class="addons-bar">
         <input id="addons-search" placeholder="Search addons" spellcheck="false">
-        <div class="segmented"><button data-show="installed">Installed</button><button data-show="popular">Popular</button><button data-show="all">All</button><button data-show="updates">Updates</button></div>
+        <div id="addons-show" class="segmented"><button data-show="installed">Installed</button><button data-show="popular">Popular</button><button data-show="all">All</button><button data-show="updates">Updates</button></div>
       </div>
       <div id="addon-list" class="addon-list"></div>
       <div id="addons-drop" class="addons-drop" hidden><span>Drop to install</span><span class="dim small">A .zip from GitHub or a release, or an addon's folder</span></div>

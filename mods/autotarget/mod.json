@@ -1,6 +1,7 @@
 {
   "name": "autotarget",
   "title": "Auto-target",
+  "description": "Picks enemies that are after you first when the game chooses a target.",
   "version": "1.0",
   "platforms": ["*"],
   "needs": {

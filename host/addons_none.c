@@ -234,6 +234,17 @@ void discord_signin_frame(void)
 }
 
 /* No mods without the addon host (host/mods). */
+int mods_count(void)
+{
+	return 0;
+}
+
+const struct mod *mods_at(int i)
+{
+	(void)i;
+	return NULL;
+}
+
 int mods_on(int i)
 {
 	(void)i;

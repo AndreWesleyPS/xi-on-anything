@@ -1,6 +1,7 @@
 {
   "name": "mapbox",
   "title": "Map box",
+  "description": "The game's map in a box over the world, not across the whole screen.",
   "version": "1.0",
   "platforms": ["*"],
   "needs": {

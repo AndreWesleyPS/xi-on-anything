@@ -22,6 +22,7 @@ struct xi_mod {
 	const char *version;
 	int (*setup)(void); /* 0, or -1 if it cannot run. NULL: not built */
 	const char *off; /* why it is not built, when setup is NULL */
+	const char *about; /* one line for the launcher */
 };
 
 /* generated/mods/mods_table.c */

@@ -20,7 +20,7 @@ never switched on, whatever the menu, `fx.txt` or the command line say:
 
 - the log says which and why
   (`[recomp] feature draw_distance off for build 2009-07-09: needs a client from 2025-11-12 or later`);
-- `host64 --features` prints the table as JSON;
+- `host64 --features` prints the table as JSON, with the graphics back ends and the mods;
 - `runtime.json` beside a build carries it for the launcher.
 
 See [Features by client build](#features-by-client-build) at the end.

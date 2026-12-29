@@ -95,6 +95,7 @@ def load(folder):
         die(f'{where}: no sources in src/')
     return types.SimpleNamespace(
         name=folder, title=m.get('title', folder),
+        description=m.get('description', ''),
         version=m.get('version', '0'), platforms=plats, sites=needs,
         sources=srcs, shims=check_shims(m.get('shims', []), where))
 
@@ -208,10 +209,11 @@ def table_c(mods):
         head = (f'\t{{ {c_string(m.name)}, {c_string(m.title)}, '
                 f'{c_string(m.version)},')
         off = f'XI_MOD_{m.name.upper()}_OFF'
-        lines += [f'#ifdef {off}', f'{head} 0, {off} }},', '#else',
-                  f'{head} mod_{m.name}, 0 }},', '#endif']
+        about = c_string(m.description)
+        lines += [f'#ifdef {off}', f'{head} 0, {off}, {about} }},', '#else',
+                  f'{head} mod_{m.name}, 0, {about} }},', '#endif']
     if not mods:
-        lines.append('\t{ 0, 0, 0, 0, 0 },')
+        lines.append('\t{ 0, 0, 0, 0, 0, 0 },')
     lines += ['};', '', f'const int xi_nmods = {len(mods)};', '']
     return '\n'.join(lines)
 

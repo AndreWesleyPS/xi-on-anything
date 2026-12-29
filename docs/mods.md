@@ -29,6 +29,7 @@ mods/<name>/
 {
   "name": "mapbox",
   "title": "Map box",
+  "description": "The game's map in a box over the world.",
   "version": "1.0",
   "platforms": ["*"],
   "needs": {"sites": ["wraps.map_image", "hooks.map_close"]}
@@ -36,6 +37,7 @@ mods/<name>/
 ```
 
 - `name` is the folder's name: lower case letters, digits and `_`.
+- `description` is one short line for the launcher's list.
 - `platforms` is `*` or a list of `windows`, `xbox`, `macos`, `ios`,
   `linux`, `android`, `web`, `switch` and `wii`. Default `*`.
 - `needs.sites` lists the game sites the mod uses, as `<section>.<key>` of
@@ -96,6 +98,11 @@ mapbox=off
 ```
 
 A change applies at the next start. The row says Restart until then.
+
+The desktop launcher has the same switches: Addons > Mods. It reads the list
+from `host64 --features`, so it always matches the client it runs. It also
+lists the touch mods of Config > Mods (`[touch]` in `mods.cfg`). They are for
+every account, and cannot be changed there while a game runs.
 
 ## Game sites
 

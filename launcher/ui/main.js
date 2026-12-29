@@ -1186,7 +1186,8 @@ function choice(name, paint, on, choose) {
 // the game (addons.cfg in the folder the game gets as its data folder). A tab for each kind host64
 // runs; Installed is where addons are turned on and off.
 let addonCat = null;
-let addonKind = "ashita";
+let addonKind = "mods"; // or a kind of addon
+let gameMods = null; // the mods built into the game (mods.rs); [] when its client lists none
 let addonQuery = "";
 let addonShow = "installed";
 let addonBusy = ""; // what is under way, said in the footer
@@ -1250,7 +1251,7 @@ async function addonInstallFiles(paths) {
     addonBusy = `Installing ${file}${paths.length > 1 ? ` (${i + 1} of ${paths.length})` : ""}…`;
     renderAddons();
     try {
-      const r = await invoke("addons_install_file", { account: selected, path, kind: addonKind });
+      const r = await invoke("addons_install_file", { account: selected, path, kind: addonKind === "mods" ? "xi" : addonKind });
       done.push(...r.installed);
       if (r.note) notes.push(r.note);
     } catch (err) {
@@ -1278,7 +1279,19 @@ async function addonInstallFiles(paths) {
   renderAddons(new Set(done));
 }
 
-const KIND_NAMES = { ashita: "Ashita", windower: "Windower", xi: "XI on Anything" };
+const KIND_NAMES = { mods: "Mods", ashita: "Ashita", windower: "Windower", xi: "XI on Anything" };
+
+function renderKinds() {
+  document.querySelectorAll("#sheet-addons [data-kind]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.kind === addonKind);
+    const n = b.dataset.kind === "mods"
+      ? (gameMods || []).filter((x) => x.on && !x.why).length
+      : (addonCat?.addons || []).filter((x) => x.kind === b.dataset.kind && x.installed).length;
+    b.innerHTML = "";
+    b.append(KIND_NAMES[b.dataset.kind]);
+    if (n) b.insertAdjacentHTML("beforeend", `<span class="count">${n}</span>`);
+  });
+}
 
 // `fresh`: "kind/name" of addons just installed from a file, scrolled to.
 function renderAddons(fresh) {
@@ -1289,13 +1302,14 @@ function renderAddons(fresh) {
     all: (x) => x.installed || x.listed,
     updates: (x) => x.update,
   };
-  document.querySelectorAll("#sheet-addons [data-kind]").forEach((b) => {
-    b.classList.toggle("on", b.dataset.kind === addonKind);
-    const n = (addonCat?.addons || []).filter((x) => x.kind === b.dataset.kind && x.installed).length;
-    b.innerHTML = "";
-    b.append(KIND_NAMES[b.dataset.kind]);
-    if (n) b.insertAdjacentHTML("beforeend", `<span class="count">${n}</span>`);
-  });
+  renderKinds();
+  const mods = addonKind === "mods";
+  $("#addons-show").hidden = $("#addons-file").hidden = $("#addons-check").hidden = mods;
+  $("#addons-search").placeholder = mods ? "Search mods" : "Search addons";
+  const a = account();
+  $("#addons-sub").textContent = mods ? "Built into the game."
+    : "Lua addons for the game; plugins (DLLs) don't run on it." + (a ? ` On and off are ${label(a)}'s.` : "");
+  if (mods) return renderMods();
   document.querySelectorAll("#sheet-addons [data-show]").forEach((b) => {
     const s = b.dataset.show;
     b.classList.toggle("on", s === addonShow);
@@ -1431,15 +1445,80 @@ function renderAddons(fresh) {
   $("#addons-update-all").disabled = $("#addons-check").disabled = $("#addons-file").disabled = busy;
 }
 
-async function openAddons() {
+// The Mods tab: a switch for each mod the account's game has, saved in mods.cfg. The game reads it
+// as it starts.
+const MOD_GROUPS = [["mods", "Loads with the game"], ["touch", "Touch controls and menus"]];
+function renderMods() {
+  const q = addonQuery.trim().toLowerCase();
+  const list = $("#addon-list");
+  list.innerHTML = "";
+  for (const [section, title] of MOD_GROUPS) {
+    const shown = (gameMods || []).filter((x) => x.section === section && (!q || [x.title, x.key, x.about].some((s) => s.toLowerCase().includes(q))));
+    if (!shown.length) continue;
+    const head = document.createElement("h3");
+    head.className = "mods-head";
+    head.textContent = title;
+    list.append(head, ...shown.map(modRow));
+  }
+  if (!list.children.length) {
+    const empty = document.createElement("p");
+    empty.className = "addon-empty";
+    empty.textContent = !gameMods ? "Loading…"
+      : gameMods.length ? "No mod matches."
+      : account() ? "This account's game doesn't list its mods. Update the launcher, or check the game folder."
+      : "Add an account to see its game's mods.";
+    list.append(empty);
+  }
+  $("#addons-status").textContent = "Switches are for every account, from the next time the game starts.";
+  $("#addons-status").classList.remove("bad");
+  $("#addons-update-all").hidden = true;
+}
+
+function modRow(x) {
+  const row = document.createElement("div");
+  row.className = "addon installed" + (x.on && !x.why ? "" : " off");
+  row.innerHTML = '<div class="addon-text"><span class="addon-name"></span><span class="addon-by"></span><span class="addon-desc"></span></div><div class="addon-actions"><label class="switch addon-on"><input type="checkbox"><span></span></label></div>';
+  row.querySelector(".addon-name").textContent = x.title;
+  row.querySelector(".addon-desc").textContent = x.about;
+  if (x.why) {
+    row.querySelector(".addon-by").textContent = "Not in this version of the game";
+    row.title = x.why;
+  }
+  const box = row.querySelector("input");
+  box.setAttribute("aria-label", x.title);
+  box.checked = x.on && !x.why;
+  box.disabled = !!x.why;
+  box.addEventListener("change", async () => {
+    const on = box.checked;
+    try {
+      await invoke("mods_enable", { section: x.section, key: x.key, on });
+      x.on = on;
+    } catch (err) {
+      toast(err, { kind: "error", title: "Mods" });
+    }
+    // the row stays, so the keyboard and the gamepad keep their place
+    box.checked = x.on;
+    row.classList.toggle("off", !x.on);
+    renderKinds();
+  });
+  return row;
+}
+
+async function loadMods() {
   const a = account();
-  $("#addons-sub").textContent = a
-    ? `Lua addons for the game; plugins (DLLs) don't run on it. On and off are ${label(a)}'s.`
-    : "Lua addons for the game; plugins (DLLs) don't run on it.";
+  gameMods = null;
+  const got = a ? await invoke("mods_list", { accountId: a.id }).catch(() => null) : null;
+  if (account() !== a) return;
+  gameMods = got || [];
+  if (addonKind === "mods") renderAddons();
+}
+
+async function openAddons() {
   openSheet("addons");
   addonArmed = "";
+  const mods = loadMods();
   renderAddons();
-  await loadAddons(false);
+  await Promise.all([mods, loadAddons(false)]);
 }
 
 $("#addons-pill").addEventListener("click", openAddons);
