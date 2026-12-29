@@ -29,6 +29,7 @@
 #include "chat.h"
 #include "events.h"
 #include "keys.h"
+#include "life.h"
 #include "xi.h"
 
 #define CHAT_MODE 207
@@ -721,6 +722,7 @@ static void quit(void)
 {
 	if (g_on_quit)
 		g_on_quit();
+	life_run(LIFE_SHUTDOWN);
 }
 
 void xi_input_init(void)
