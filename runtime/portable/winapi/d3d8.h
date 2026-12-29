@@ -481,6 +481,8 @@ int d3d8_host_plain_cube(uint32_t iface);
  * exactly GX lights them does not show.
  */
 void d3d8_host_effect(int on);
+/* gfx_sky */
+void d3d8_host_sky(int on);
 /* gfx_feedback_hold */
 void d3d8_host_scene_hold(int on);
 void d3d8_host_texture(uint32_t stage, uint32_t iface); /* SetTexture */

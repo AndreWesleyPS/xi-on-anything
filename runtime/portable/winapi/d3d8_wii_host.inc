@@ -77,6 +77,16 @@ void d3d8_host_effect(int on)
 #endif
 }
 
+#pragma weak gfx_sky
+void d3d8_host_sky(int on)
+{
+	host_sync_worker();
+	UI_FLUSH(D3D8_UB_STATE);
+	PB_FLUSH();
+	if (gfx_sky)
+		gfx_sky(on);
+}
+
 #pragma weak gfx_feedback_hold
 void d3d8_host_scene_hold(int on)
 {

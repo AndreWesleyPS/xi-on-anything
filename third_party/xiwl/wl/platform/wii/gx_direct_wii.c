@@ -2474,13 +2474,35 @@ void wl_gx_direct_projection(const float m[4][4], bool orthographic) {
     GX_LoadProjectionMtx(matrix, orthographic ? GX_ORTHOGRAPHIC : GX_PERSPECTIVE);
 }
 
+static float g_viewport[4];
+static bool g_viewport_far;
+
+static void viewport_send(void) {
+    // (a little before the clear's depth, so that a test against it passes)
+    const f32 far = g_viewport_far ? 0.99999f : 1.0f;
+
+    GX_SetViewport(g_viewport[0], g_viewport[1], g_viewport[2], g_viewport[3], g_viewport_far ? far : 0.0f, far);
+}
+
 void wl_gx_direct_viewport(float x, float y, float w, float h) {
     const float value[4] = {x, y, w, h};
 
     if (!wl_gx_shadow_differs(WL_GX_SHADOW_VIEWPORT, value, sizeof value)) {
         return;
     }
-    GX_SetViewport(x, y, w, h, 0.0f, 1.0f);
+    memcpy(g_viewport, value, sizeof g_viewport);
+    viewport_send();
+}
+
+void wl_gx_direct_viewport_far(bool on) {
+    if (on == g_viewport_far) {
+        return;
+    }
+    g_viewport_far = on;
+    // (nothing sent yet: the first viewport will)
+    if (g_viewport[2] > 0.0f) {
+        viewport_send();
+    }
 }
 
 void wl_gx_direct_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {

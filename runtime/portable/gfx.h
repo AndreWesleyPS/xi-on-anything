@@ -492,6 +492,8 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
  * the first of them (the Wii's back end; NULL elsewhere)
  */
 void gfx_feedback_hold(int on);
+/* Draws at the farthest depth, for the sky (wl_gx_direct_viewport_far) */
+void gfx_sky(int on);
 
 /*
  * An effect's draw whose state may be known by its name: everything but its

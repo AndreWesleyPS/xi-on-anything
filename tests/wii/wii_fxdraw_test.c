@@ -165,6 +165,11 @@ void d3d8_host_effect(int on)
 	(void)on;
 }
 static int g_hold;
+void d3d8_host_sky(int on)
+{
+	(void)on;
+}
+
 void d3d8_host_scene_hold(int on)
 {
 	g_hold = on;

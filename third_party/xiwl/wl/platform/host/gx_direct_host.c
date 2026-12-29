@@ -1673,6 +1673,10 @@ void wl_gx_direct_viewport(float x, float y, float w, float h) {
     s.viewport[3] = h;
 }
 
+void wl_gx_direct_viewport_far(bool on) {
+    (void)on; // (this depth is exact)
+}
+
 void wl_gx_direct_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const uint32_t value[4] = {x, y, w, h};
 

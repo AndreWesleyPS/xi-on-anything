@@ -183,6 +183,7 @@ enum {
 #define ST_LIT 0x10000u
 #define ST_WORLD 0x20000u
 #define ST_NO_ZOFS (1u << 22 | 1u << 27)
+#define ST_FIXED_SORT (1u << 22) /* E_ZOFS is its place in the list */
 #define ST_NO_FOG (1u << 25)
 #define ST_PLAIN (1u << 28)
 
@@ -206,6 +207,7 @@ static GuestFn g_fn[FN_COUNT];
 static int g_on;
 static int g_shimmer = 1; /* FFXI_FXDRAW_SHIMMER=0: the game's */
 static int g_cloud = 1; /* FFXI_FXDRAW_CLOUD=0: the game's */
+static int g_sky = 1; /* FFXI_FXDRAW_SKY=0: the sky at its own depth */
 static struct FxDrawStats g_st;
 
 /* ---- states that wait for a draw ---- */
@@ -1520,6 +1522,19 @@ static enum FxDrawWhy fxd_why(uint32_t e, uint32_t st, uint32_t vt)
 	return made ? FXD_OURS : FXD_BLOCKS;
 }
 
+/*
+ * The sun's glow and the clouds are shells round the camera, over 1000 yalms
+ * wide, that the game sorts behind everything. Their triangles reach far past
+ * the screen and behind the eye. GX's depth over such a triangle is so far off
+ * that parts of it show before the walls of a town. GX makes its fog from the
+ * same depth, so a layer with fog keeps its own.
+ */
+static int fxd_is_sky(uint32_t e, uint32_t st)
+{
+	return g_sky && st & ST_FIXED_SORT && st & ST_NO_FOG &&
+	       rdf32(e + E_ZOFS) >= 10000.0f;
+}
+
 /* 10045e80 */
 static void fxd_elem(struct fxd *f, uint32_t e)
 {
@@ -1597,7 +1612,13 @@ static void fxd_walk(struct fxd *f)
 
 		if (fn == A_(AT_TASK_DRAW) &&
 		    rd32(rd32(e) + 0x2c) == A_(AT_ELEM_DRAW)) {
+			const int sky = fxd_is_sky(e, rd32(e + E_STATUS));
+
+			if (sky)
+				d3d8_host_sky(1);
 			fxd_elem(f, e);
+			if (sky)
+				d3d8_host_sky(0);
 			d3d8_host_effect(0);
 		} else if (fn != A_(AT_DEPTH))
 			fxd_game(f, e, fn, 0x1005534d, FXD_NODE);
@@ -2038,6 +2059,8 @@ void fxdraw_setup(void)
 	g_shimmer = !v || !*v || atoi(v) > 0;
 	v = getenv("FFXI_FXDRAW_CLOUD");
 	g_cloud = !v || !*v || atoi(v) > 0;
+	v = getenv("FFXI_FXDRAW_SKY");
+	g_sky = !v || !*v || atoi(v) > 0;
 #endif
 #if defined(HAVE_FXDRAW) && defined(XI_WII_GAME_TEST)
 	v = getenv("FFXI_FXDRAW_DRY");

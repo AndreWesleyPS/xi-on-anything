@@ -550,6 +550,9 @@ void wl_gx_direct_sphere_frame(unsigned n, const float m[3][4]);
 void wl_gx_direct_projection(const float m[4][4], bool orthographic);
 // The viewport (depth 0..1) and scissor, in EFB pixels.
 void wl_gx_direct_viewport(float x, float y, float w, float h);
+// Every pixel at the farthest depth until set back: for a sky, whose triangles are so large that GX's depth across
+// them goes wrong by enough to show it before a near wall. The clipping stays as it was.
+void wl_gx_direct_viewport_far(bool on);
 void wl_gx_direct_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void wl_gx_direct_blend(WlGxBlendMode mode, WlGxBlendFactor source, WlGxBlendFactor destination);
 void wl_gx_direct_zmode(bool test, WlGxCompare func, bool write);

@@ -6270,6 +6270,11 @@ static int creator_prelit_packet(const GfxDraw *d, uint32_t n)
 #include "gfx_gx_fxkeep.h"
 #include "gfx_gx_mesh.h"
 
+void gfx_sky(int on)
+{
+	wl_gx_direct_viewport_far(on != 0);
+}
+
 void gfx_feedback_hold(int on)
 {
 	if (g_up)
