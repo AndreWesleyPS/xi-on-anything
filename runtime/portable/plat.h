@@ -246,6 +246,18 @@ plat_file_seek(PlatFile *f, int64_t offset,
 int64_t plat_file_size(PlatFile *f);
 int plat_file_truncate(PlatFile *f); /* at the current position */
 int plat_file_flush(PlatFile *f);
+/*
+ * Keeps other programs that ask from locking f until it is closed. Does not
+ * wait: 0 if another has it. 1 where the system or the disk has no locks.
+ */
+int plat_file_lock(PlatFile *f);
+/* Platforms that run several games at once. */
+#if defined(FFXI_UWP) || defined(FFXI_MOBILE) || defined(FFXI_WII) || \
+	defined(__SWITCH__) || defined(__EMSCRIPTEN__)
+#define PLAT_MANY_GAMES 0
+#else
+#define PLAT_MANY_GAMES 1
+#endif
 void plat_file_close(PlatFile *f);
 
 typedef struct PlatStat {

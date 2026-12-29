@@ -600,8 +600,17 @@ on('command', function(e)
 end)
 
 -- Windower sends an ipc message to the other game instances running the same
--- addon, never to the sender. There is one instance here, so nobody gets it.
-function windower.send_ipc_message(msg) end
+-- addon, never to the sender.
+function windower.send_ipc_message(msg)
+    native.addons.ipc(tostring(msg))
+end
+
+do
+    local me = ('windower/' .. info.name):lower()
+    on('ipc', function(e)
+        if e.chunk:lower() == me then fire('ipc message', e.data) end
+    end)
+end
 
 -- send_command takes Windower console syntax. ';' separates commands (not
 -- inside quotes). "wait n" delays the rest. "input <line>" is a line for the

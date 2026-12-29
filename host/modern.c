@@ -74,6 +74,7 @@
 #include "pad_buttons.h"
 #include "padmap.h"
 #include "plat.h"
+#include "savefile.h"
 #include "../runtime/portable/winapi/thunk.h"
 #include "../runtime/portable/winapi/user32.h"
 #include "vfs.h"
@@ -247,6 +248,7 @@ enum {
 
 static ModernSetup g_setup;
 static char g_data_dir[1024], g_game[1024];
+static struct savefile g_cfg_file; /* modern.cfg */
 static float g_ui_aspect;
 static unsigned g_hide;
 static float g_addon_px =
@@ -1920,11 +1922,13 @@ static void save_fx(void)
 		*slash = 0, SDL_CreateDirectory(dir);
 	SDL_free(dir);
 	snprintf(tmp, sizeof tmp, "%s.new", path);
+	PlatFile *lock = savefile_lock(path, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(path, "r");
 	FILE *out = fopen(tmp, "w");
 	if (!out) {
 		if (in)
 			fclose(in);
+		savefile_unlock(lock);
 		fprintf(stderr, "[modern] cannot write %s\n", tmp);
 		return;
 	}
@@ -1955,6 +1959,7 @@ static void save_fx(void)
 		    tmp,
 		    path)) /* SDL_RenamePath: rename() on Windows will not replace a file */
 		fprintf(stderr, "[modern] cannot replace %s\n", path);
+	savefile_unlock(lock);
 }
 
 /*
@@ -1973,6 +1978,7 @@ static void save_display(void)
 	if (!g_settings_reg[0])
 		return;
 	snprintf(tmp, sizeof tmp, "%s.new", g_settings_reg);
+	PlatFile *lock = savefile_lock(g_settings_reg, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(
 		g_settings_reg,
 		"rb"); /* bytes as they are: its line endings are kept (crlf) */
@@ -1980,6 +1986,7 @@ static void save_display(void)
 	if (!out) {
 		if (in)
 			fclose(in);
+		savefile_unlock(lock);
 		fprintf(stderr, "[modern] cannot write %s\n", tmp);
 		return;
 	}
@@ -2016,6 +2023,35 @@ static void save_display(void)
 		fprintf(stderr,
 			"[modern] display from the next start: mode %d, %dx%d, menus %dx%d, background %d\n",
 			g_mode, g_win_w, g_win_h, g_menu_w, g_menu_h, g_bg);
+	savefile_unlock(lock);
+}
+
+/* What modern.cfg holds for the settings as they are. */
+static void write_cfg(struct savetext *t)
+{
+	savetext_add(t, "fps_divisor=%u\nfps_limit=%u\n",
+		     g_setup.fps_divisor ? *g_setup.fps_divisor : 1u,
+		     g_setup.fps_limit ? *g_setup.fps_limit : 0u);
+	savetext_add(t, "ui_aspect=%g\nhide=%u\n", (double)g_ui_aspect, g_hide);
+	if (g_own_shadows >= 0)
+		savetext_add(t, "game_shadows=%d\n", g_own_shadows);
+	savetext_add(t, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
+	savetext_add(t, "hires_glyphs=%d\n", d3d8_hires_glyphs());
+	savetext_add(t, "vector_icons=%d\n", d3d8_vector_icons());
+	savetext_add(t, "font_textures=%d\n", d3d8_font_textures());
+	savetext_add(t, "addon_scale=%g\n", (double)g_addon_px);
+	if (g_ui_scale > 0.0f)
+		savetext_add(t, "ui_scale=%g\n", (double)g_ui_scale);
+	if (g_volume[0] >= 0)
+		savetext_add(t, "effects_volume=%d\n", g_volume[0]);
+	if (g_volume[1] >= 0)
+		savetext_add(t, "music_volume=%d\n", g_volume[1]);
+	if (g_setup.nameplate_fix && g_setup.nameplate_sx &&
+	    g_setup.nameplate_sy)
+		savetext_add(t, "nameplates=%d\nnameplate_scale=%gx%g\n",
+			     *g_setup.nameplate_fix,
+			     (double)*g_setup.nameplate_sx,
+			     (double)*g_setup.nameplate_sy);
 }
 
 static void save(void)
@@ -2025,38 +2061,10 @@ static void save(void)
 		save_fx(), g_nfx_keys = 0;
 	g_fx_touched = 0;
 	if (g_host_touched && g_data_dir[0]) {
-		char path[1100];
-		join(g_data_dir, "modern.cfg", path, sizeof path);
-		FILE *f = fopen(path, "w");
-		if (f) {
-			fprintf(f,
-				"fps_divisor=%u\nfps_limit=%u\nui_aspect=%g\nhide=%u\n",
-				g_setup.fps_divisor ? *g_setup.fps_divisor : 1u,
-				g_setup.fps_limit ? *g_setup.fps_limit : 0u,
-				(double)g_ui_aspect, g_hide);
-			if (g_own_shadows >= 0)
-				fprintf(f, "game_shadows=%d\n", g_own_shadows);
-			fprintf(f, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
-			fprintf(f, "hires_glyphs=%d\n", d3d8_hires_glyphs());
-			fprintf(f, "vector_icons=%d\n", d3d8_vector_icons());
-			fprintf(f, "font_textures=%d\n", d3d8_font_textures());
-			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
-			if (g_ui_scale > 0.0f)
-				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
-			if (g_volume[0] >= 0)
-				fprintf(f, "effects_volume=%d\n", g_volume[0]);
-			if (g_volume[1] >= 0)
-				fprintf(f, "music_volume=%d\n", g_volume[1]);
-			if (g_setup.nameplate_fix && g_setup.nameplate_sx &&
-			    g_setup.nameplate_sy)
-				fprintf(f,
-					"nameplates=%d\nnameplate_scale=%gx%g\n",
-					*g_setup.nameplate_fix,
-					(double)*g_setup.nameplate_sx,
-					(double)*g_setup.nameplate_sy);
-			fclose(f);
-		} else
-			fprintf(stderr, "[modern] cannot write %s\n", path);
+		struct savetext t = { NULL, 0, 0 };
+
+		write_cfg(&t);
+		savefile_save(&g_cfg_file, &t);
 	}
 	g_host_touched = 0;
 }
@@ -6325,6 +6333,10 @@ void modern_init(const ModernSetup *setup)
 			g_own_shadows = (int)v;
 	}
 	volume_read(path);
+	struct savetext t = { NULL, 0, 0 };
+
+	write_cfg(&t);
+	savefile_open(&g_cfg_file, path, &t);
 #ifdef FFXI_WRAP_CONFIG_SET
 	g_volume_mtime = volume_file_time(path);
 	if (FFXI_MODERN)

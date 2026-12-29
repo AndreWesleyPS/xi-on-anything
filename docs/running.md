@@ -34,6 +34,7 @@ The data folder holds:
 - `settings.reg`: the display settings, written once with defaults
 - `saved.reg`: the game's own saves
 - `modern.cfg`, `addons.cfg` and the addon folders (`xi`, `ashita`, `windower`)
+- `games.lock`, which keeps two games from saving at the same moment
 - `textures/` (optional)
 - `patch.<version>.ver`, for an install without a `patch.ver`
 - `entryz.dic`, an empty name dictionary that character creation needs, for an install without
@@ -75,6 +76,7 @@ build/host64 --game ~/SquareEnix/"FINAL FANTASY XI" \
 | `--reg <file.reg>` | A registry export to load (up to 8; later files win). The game reads its settings (resolution, window mode, sound) from its registry keys. Start from this repo's `assets/ffxi.reg`. |
 | `--reg-overlay <file.reg>` | Where the game saves settings it changes. Loaded after the `--reg` files, which are never rewritten. |
 | `--data-dir <folder>` | Where `host64` keeps its own files (see above). Default: the sign-in screen's data folder; with no sign-in screen, none (the `patch.<version>.ver` and `entryz.dic` then go beside `host64`). |
+| `--addons-cfg <file>` | Which addons load, in place of `<data dir>/addons.cfg`. A launcher gives each account's game its own. |
 | `--reg-final <file.reg>` | Loaded after the overlay, so it wins over what the game saved (up to 8). Without one, `<data dir>/settings.reg` is loaded here. |
 | `--dats <folder>` | DAT overlays, the way XIPivot does them (up to 8; the first folder given wins). See below. |
 | `--textures <folder>` | A texture pack: high-resolution replacements for the game's textures (up to 8; the first with a texture wins). Default `<data dir>/textures`. The bundled packs come after these. |

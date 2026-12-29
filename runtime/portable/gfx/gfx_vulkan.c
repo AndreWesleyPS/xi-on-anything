@@ -79,6 +79,7 @@
 
 #include "../cachedir.h"
 #include "../gfx.h"
+#include "../recfile.h"
 #if defined(GFX_QUEUE)
 #define GFX_QUEUE_IMPL
 #include "gfx_queue.h"
@@ -3445,22 +3446,13 @@ static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
  */
 static void record_job(const PipeJob *j)
 {
+	const struct pipe_rec r = { &j->k, sizeof(j->k), j->vs,
+				    j->ps, j->nvs,	 j->nps };
+
 	if (!g_pipe_cache[0])
 		return;
 	pthread_mutex_lock(&g_file_lock);
-	FILE *f = fopen(g_pipe_cache, "ab");
-	if (f) {
-		uint32_t v[2] = { PIPE_MAGIC, (uint32_t)sizeof(PipeKey) };
-		fwrite(v, 4, 2, f);
-		fwrite(&j->k, sizeof(PipeKey), 1, f);
-		fwrite(&j->nvs, 4, 1, f);
-		if (j->nvs)
-			fwrite(j->vs, 4, j->nvs, f);
-		fwrite(&j->nps, 4, 1, f);
-		if (j->nps)
-			fwrite(j->ps, 4, j->nps, f);
-		fclose(f);
-	}
+	pipe_rec_append(g_pipe_cache, PIPE_MAGIC, &r);
 	pthread_mutex_unlock(&g_file_lock);
 }
 
@@ -3633,34 +3625,26 @@ static void queue_scene_job(struct scene_pipe *se, const uint32_t key[3],
 static void prewarm_pipelines(void)
 {
 	char dir[900];
-	if (!cache_dir(dir, sizeof dir))
+	struct pipe_rec r;
+	size_t size, at = 0;
+	uint32_t n = 0;
+
+	if (!cache_dir(dir, sizeof(dir)))
 		return;
-	snprintf(g_pipe_cache, sizeof g_pipe_cache, "%s/pipelines-vk.v1", dir);
-	FILE *f = fopen(g_pipe_cache, "rb");
-	if (!f)
-		return;
-	uint32_t n = 0, hdr[2];
-	while (fread(hdr, 4, 2, f) == 2 && hdr[0] == PIPE_MAGIC &&
-	       hdr[1] == sizeof(PipeKey)) {
+	snprintf(g_pipe_cache, sizeof(g_pipe_cache), "%s/pipelines-vk.v1", dir);
+	uint8_t *recs = recfile_load(g_pipe_cache, pipe_rec_size, &size);
+
+	while (pipe_rec_next(recs, size, &at, PIPE_MAGIC, sizeof(PipeKey),
+			     &r)) {
 		PipeKey k;
-		uint32_t nvs = 0, nps = 0, *vs = NULL, *ps = NULL;
-		int ok = fread(&k, sizeof k, 1, f) == 1 &&
-			 fread(&nvs, 4, 1, f) == 1 && nvs <= 65536;
-		if (ok && nvs)
-			vs = (uint32_t *)malloc(4u * nvs),
-			ok = fread(vs, 4, nvs, f) == nvs;
-		ok = ok && fread(&nps, 4, 1, f) == 1 && nps <= 65536;
-		if (ok && nps)
-			ps = (uint32_t *)malloc(4u * nps),
-			ok = fread(ps, 4, nps, f) == nps;
-		if (ok)
-			queue_job(&k, vs, nvs, ps, nps, 0), n++;
-		free(vs);
-		free(ps);
-		if (!ok)
-			break;
+
+		memcpy(&k, r.key, sizeof(k));
+		queue_job(&k, r.vs, r.nvs, r.ps, r.nps, 0);
+		n++;
 	}
-	fclose(f);
+	free(recs);
+	if (!n)
+		return;
 	fprintf(stderr,
 		"[recomp] gfx: building %u pipelines from %s in the background\n",
 		n, g_pipe_cache);
@@ -3720,13 +3704,16 @@ static void vk_cache_save(void)
 	void *data = malloc(n);
 	if (vkGetPipelineCacheData(g_dev, g_vkcache, &n, data) == VK_SUCCESS) {
 		char tmp[1100];
-		snprintf(tmp, sizeof tmp, "%s.tmp", g_vk_cache_file);
+
+		/* Each game its own: two may save at once. */
+		snprintf(tmp, sizeof(tmp), "%s.%ld.tmp", g_vk_cache_file,
+			 (long)getpid());
 		FILE *f = fopen(tmp, "wb");
 		if (f) {
 			int ok = fwrite(data, 1, n, f) == n;
 			fclose(f);
-			if (ok)
-				rename(tmp, g_vk_cache_file);
+			if (!ok || rename(tmp, g_vk_cache_file) != 0)
+				remove(tmp);
 		}
 	}
 	free(data);
@@ -9794,14 +9781,9 @@ static void scene_pipe_record(const uint32_t key[3])
 	if (!g_scene_pipe_file[0] || !scene_pipe_key_valid(k))
 		return;
 	pthread_mutex_lock(&g_file_lock);
-	FILE *f = fopen(g_scene_pipe_file, "ab");
+	uint32_t rec[4] = { SCENE_PIPE_MAGIC, k[0], k[1], k[2] };
 
-	if (f) {
-		uint32_t rec[4] = { SCENE_PIPE_MAGIC, k[0], k[1], k[2] };
-
-		fwrite(rec, 4, 4, f);
-		fclose(f);
-	}
+	recfile_append(g_scene_pipe_file, rec, sizeof(rec));
 	pthread_mutex_unlock(&g_file_lock);
 }
 
@@ -9973,32 +9955,33 @@ static VkPipeline world_pipeline(int chars, uint32_t k, uint32_t sv, int blend,
 	return world_pipe(key, !scene_pipe_sync() && !g_pbr.on, 0);
 }
 
-static void scene_pipes_rewrite(void)
+static size_t scene_rec_size(const uint8_t *p, size_t n)
 {
-	char tmp[1100];
+	uint32_t magic;
 
-	snprintf(tmp, sizeof(tmp), "%s.tmp", g_scene_pipe_file);
-	pthread_mutex_lock(&g_file_lock);
-	FILE *f = fopen(tmp, "wb");
+	if (n < 16)
+		return 0;
+	memcpy(&magic, p, 4);
+	return magic == SCENE_PIPE_MAGIC ? 16 : 0;
+}
 
-	if (f) {
-		int ok = 1;
+/* Writes the pipelines in use in place of the records loaded. */
+static void scene_pipes_rewrite(size_t loaded)
+{
+	uint32_t *recs = malloc(16 * (size_t)g_world.npipe + 16), *w = recs;
 
-		for (uint32_t i = 0; i < g_world.npipe && ok; ++i) {
-			uint32_t rec[4] = { SCENE_PIPE_MAGIC,
-					    g_world.pipe[i]->key[0],
-					    g_world.pipe[i]->key[1],
-					    g_world.pipe[i]->key[2] };
-
-			if (fwrite(rec, 4, 4, f) != 4)
-				ok = 0;
-		}
-		if (fclose(f) != 0)
-			ok = 0;
-		if (!ok || rename(tmp, g_scene_pipe_file) != 0)
-			remove(tmp);
+	if (!recs)
+		return;
+	for (uint32_t i = 0; i < g_world.npipe; ++i) {
+		*w++ = SCENE_PIPE_MAGIC;
+		memcpy(w, g_world.pipe[i]->key, 12);
+		w += 3;
 	}
+	pthread_mutex_lock(&g_file_lock);
+	recfile_replace(g_scene_pipe_file, loaded, recs,
+			16 * (size_t)g_world.npipe);
 	pthread_mutex_unlock(&g_file_lock);
+	free(recs);
 }
 
 /* At start-up: rebuild scene renderer pipelines seen in earlier sessions. */
@@ -10006,27 +9989,21 @@ static void scene_pipes_prewarm(void)
 {
 	char dir[900];
 	uint32_t rec[4], n = 0;
+	size_t size;
 	int dirty = 0;
 
 	if (scene_pipe_sync() || !cache_dir(dir, sizeof(dir)))
 		return;
 	snprintf(g_scene_pipe_file, sizeof(g_scene_pipe_file),
 		 "%s/scene_pipelines-vk.v2", dir);
-	FILE *f = fopen(g_scene_pipe_file, "rb");
+	uint8_t *recs = recfile_load(g_scene_pipe_file, scene_rec_size, &size);
 
-	if (!f)
-		return;
-	if (!world_init()) {
-		fclose(f);
+	if (!recs || !world_init()) {
+		free(recs);
 		return;
 	}
-	size_t got;
-
-	while ((got = fread(rec, 1, sizeof(rec), f)) == sizeof(rec)) {
-		if (rec[0] != SCENE_PIPE_MAGIC) {
-			dirty = 1;
-			break;
-		}
+	for (size_t at = 0; at < size; at += sizeof(rec)) {
+		memcpy(rec, recs + at, sizeof(rec));
 		uint32_t key[3] = { rec[1], rec[2], rec[3] };
 
 		scene_pipe_norm(key);
@@ -10046,13 +10023,9 @@ static void scene_pipes_prewarm(void)
 		if (g_world.npipe > prev)
 			n++;
 	}
-	int err = ferror(f);
-
-	if (got != 0)
-		dirty = 1;
-	fclose(f);
-	if (dirty && !err)
-		scene_pipes_rewrite();
+	free(recs);
+	if (dirty)
+		scene_pipes_rewrite(size);
 	if (n)
 		fprintf(stderr,
 			"[recomp] gfx: building %u scene renderer pipelines in the background\n",
