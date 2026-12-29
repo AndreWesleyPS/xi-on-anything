@@ -262,7 +262,8 @@ static void print_mods(void)
 {
 	for (int i = 0; i < xi_nmods; ++i)
 		print_mod(!i, "mods", xi_mods[i].name, xi_mods[i].title,
-			  xi_mods[i].about, 1, xi_mods[i].off);
+			  xi_mods[i].about, !xi_mods[i].default_off,
+			  xi_mods[i].off);
 	for (int i = 0; i < mods_count(); ++i)
 		print_mod(!i && !xi_nmods, "touch", mods_at(i)->key,
 			  mods_at(i)->name, mods_at(i)->help, 0, NULL);

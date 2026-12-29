@@ -40,6 +40,8 @@ mods/<name>/
 - `description` is one short line for the launcher's list.
 - `platforms` is `*` or a list of `windows`, `xbox`, `macos`, `ios`,
   `linux`, `android`, `web`, `switch` and `wii`. Default `*`.
+- `default` is `on` or `off`: what the mod is until the player changes it.
+  Default `on`.
 - `needs.sites` lists the game sites the mod uses, as `<section>.<key>` of
   a build's `hooks`, `wraps` or `addresses`.
 
@@ -89,8 +91,9 @@ sites. When it is not built, the log says why:
 
 ## On and off
 
-Built mods are listed on Config > Addons, above the Lua addons. Each is on
-unless `mods.cfg` in the data folder says otherwise:
+Built mods are listed on Config > Addons, above the Lua addons. Each
+starts as its manifest's `default` says, unless `mods.cfg` in the data folder
+says otherwise:
 
 ```
 [mods]

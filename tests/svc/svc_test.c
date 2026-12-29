@@ -204,8 +204,9 @@ const struct xi_mod xi_mods[] = {
 	{ "bad", "Bad", "1", mod_bad, 0 },
 	{ "off", "Off", "1", mod_ok, 0 },
 	{ "absent", "Absent", "1", 0, "this game build has no wraps.x" },
+	{ "optin", "Opt in", "1", mod_ok, 0, "", 1 },
 };
-const int xi_nmods = 4;
+const int xi_nmods = 5;
 
 static void mods_tests(const char *dir)
 {
@@ -221,8 +222,12 @@ static void mods_tests(const char *dir)
 		     mods_state(2) == MOD_OFF && mods_state(3) == MOD_NOT_BUILT,
 	     "mod states");
 	need(mods_wanted(0) && !mods_wanted(2), "wanted by default, or not");
+	need(!mods_wanted(4) && mods_state(4) == MOD_OFF,
+	     "off by default, until it is turned on");
+	mods_want(4, 1);
 	mods_want(0, 0);
 	config_load(dir);
+	need(mods_wanted(4), "turned on");
 	need(!mods_wanted(0) && mods_state(0) == MOD_ON,
 	     "a switch is saved and applies at the next start");
 	remove(path);

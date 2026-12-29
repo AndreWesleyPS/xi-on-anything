@@ -206,8 +206,8 @@ What mods draw over the game. The page is listed only while a mod with rows on i
 
 | Rows | Default |
 |---|---|
-| [Minimap] Minimap, Direction, Markers, Standing Still | On / North Up / All / Show; the `minimap` mod, mods.cfg `[minimap] shown`, `turn`, `dots`, `fade`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. Chat: `/minimap`, and `/minimap zoom\|size\|opacity [n]`, `reset` |
-| [TParty] Party TP, Target HP % | On / On; the `tparty` mod, mods.cfg `[tparty]` |
+| [Minimap] Minimap, Direction, Markers, Standing Still | On / North Up / All / Show; the `minimap` mod (off by default), mods.cfg `[minimap] shown`, `turn`, `dots`, `fade`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. Chat: `/minimap`, and `/minimap zoom\|size\|opacity [n]`, `reset` |
+| [TParty] Party TP, Target HP % | On / On; the `tparty` mod (off by default), mods.cfg `[tparty]` |
 
 ### Gamepad
 

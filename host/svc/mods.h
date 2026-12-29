@@ -6,8 +6,8 @@
  * adds what it needs through the services: frame steps, commands, overlay
  * layers, input layers, chat and packet handlers.
  *
- * Each mod is on unless [mods] <name> = off in mods.cfg. A change takes
- * effect at the next start.
+ * [mods] <name> = on or off in mods.cfg turns a mod on or off. Without it, the
+ * mod's manifest decides. A change takes effect at the next start.
  */
 #ifndef XI_SVC_MODS_H
 #define XI_SVC_MODS_H
@@ -23,6 +23,7 @@ struct xi_mod {
 	int (*setup)(void); /* 0, or -1 if it cannot run. NULL: not built */
 	const char *off; /* why it is not built, when setup is NULL */
 	const char *about; /* one line for the launcher */
+	int default_off; /* off until the player turns it on */
 };
 
 /* generated/mods/mods_table.c */

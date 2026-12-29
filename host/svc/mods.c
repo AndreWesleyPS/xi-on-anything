@@ -12,7 +12,9 @@ static enum mod_state g_state[MODS_MAX];
 
 int mods_wanted(int i)
 {
-	return strcmp(config_get("mods", xi_mods[i].name, "on"), "off") != 0;
+	const char *dflt = xi_mods[i].default_off ? "off" : "on";
+
+	return strcmp(config_get("mods", xi_mods[i].name, dflt), "off") != 0;
 }
 
 void mods_want(int i, int on)
