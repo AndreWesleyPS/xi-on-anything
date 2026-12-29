@@ -1526,13 +1526,11 @@ static enum FxDrawWhy fxd_why(uint32_t e, uint32_t st, uint32_t vt)
  * The sun's glow and the clouds are shells round the camera, over 1000 yalms
  * wide, that the game sorts behind everything. Their triangles reach far past
  * the screen and behind the eye. GX's depth over such a triangle is so far off
- * that parts of it show before the walls of a town. GX makes its fog from the
- * same depth, so a layer with fog keeps its own.
+ * that parts of it show before the walls of a town.
  */
 static int fxd_is_sky(uint32_t e, uint32_t st)
 {
-	return g_sky && st & ST_FIXED_SORT && st & ST_NO_FOG &&
-	       rdf32(e + E_ZOFS) >= 10000.0f;
+	return g_sky && st & ST_FIXED_SORT && rdf32(e + E_ZOFS) >= 10000.0f;
 }
 
 /* 10045e80 */

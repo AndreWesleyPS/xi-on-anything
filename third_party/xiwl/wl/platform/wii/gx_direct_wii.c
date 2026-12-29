@@ -2474,14 +2474,40 @@ void wl_gx_direct_projection(const float m[4][4], bool orthographic) {
     GX_LoadProjectionMtx(matrix, orthographic ? GX_ORTHOGRAPHIC : GX_PERSPECTIVE);
 }
 
+// the part of the depth range the sky has (wl_gx_direct_viewport_far): with much less GX has too few digits for the fog
+#define SKY_DEPTH (1.0 / 64.0)
+
 static float g_viewport[4];
 static bool g_viewport_far;
+static WlGxDirectFog g_fog; // (the last sent; its type none: none)
 
 static void viewport_send(void) {
-    // (a little before the clear's depth, so that a test against it passes)
-    const f32 far = g_viewport_far ? 0.99999f : 1.0f;
+    GX_SetViewport(g_viewport[0], g_viewport[1], g_viewport[2], g_viewport[3], g_viewport_far ? (f32)(1.0 - SKY_DEPTH) : 0.0f,
+                   1.0f);
+}
 
-    GX_SetViewport(g_viewport[0], g_viewport[1], g_viewport[2], g_viewport[3], g_viewport_far ? far : 0.0f, far);
+// GX finds a pixel's distance for its fog from its depth, by the near and far planes. With the depth in the last
+// SKY_DEPTH of the range the same distances come of the same far plane and this near one.
+static double sky_fog_near(double n, double f) {
+    const double k = SKY_DEPTH * n / (f - n);
+
+    return f * k / (1.0 + k);
+}
+
+// GX_SetFog, and its B (BP 0xEF: f / (f - n), halved to 1 or less, 23 bits) again without the 30 that function adds to
+// it, which is as much as the distances here
+static void sky_fog(const WlGxDirectFog *fog, GXColor c) {
+    const double n = sky_fog_near(fog->near, fog->far);
+    // (halved where that function halves its own, a float: the exponent it sends says so)
+    volatile f32 theirs = fog->far - (f32)n;
+    double b = fog->far / (fog->far - n);
+
+    GX_SetFog(fog->type, fog->start, fog->end, (f32)n, fog->far, c);
+    for (theirs = fog->far / theirs; theirs > 1.0f; theirs *= 0.5f) {
+        b *= 0.5;
+    }
+    wgPipe->U8 = 0x61;
+    wgPipe->U32 = 0xEF000000u | (uint32_t)(b * 8388608.0 + 0.5);
 }
 
 void wl_gx_direct_viewport(float x, float y, float w, float h) {
@@ -2502,6 +2528,11 @@ void wl_gx_direct_viewport_far(bool on) {
     // (nothing sent yet: the first viewport will)
     if (g_viewport[2] > 0.0f) {
         viewport_send();
+    }
+    if (g_fog.type != WL_GX_FOG_NONE) {
+        const WlGxDirectFog fog = g_fog;
+
+        wl_gx_direct_fog(&fog);
     }
 }
 
@@ -2589,15 +2620,21 @@ void wl_gx_direct_fog(const WlGxDirectFog *fog) {
 
     if (fog == NULL || fog->type == WL_GX_FOG_NONE) {
         // (GXInit's: man GXInit)
+        g_fog.type = WL_GX_FOG_NONE;
         GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, 0.1f, 1.0f, c);
         GX_SetFogRangeAdj(GX_DISABLE, 0, NULL);
         return;
     }
+    g_fog = *fog;
     c.r = (u8)(fog->rgba >> 24);
     c.g = (u8)(fog->rgba >> 16);
     c.b = (u8)(fog->rgba >> 8);
     c.a = (u8)fog->rgba;
-    GX_SetFog(fog->type, fog->start, fog->end, fog->near, fog->far, c);
+    if (g_viewport_far && fog->type < 8u) {
+        sky_fog(fog, c); // (a perspective one)
+    } else {
+        GX_SetFog(fog->type, fog->start, fog->end, fog->near, fog->far, c);
+    }
     if (fog->range_adjust) {
         f32 m[4][4];
 
