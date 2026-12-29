@@ -1142,6 +1142,7 @@ void addons_init(const AddonsSetup *s)
 	guard_install();
 #endif
 	xi_events_add(&g_lua_client);
+	xi_lua_ipc_init();
 	xi_addon_commands_init();
 	xi_input_set_layer(&g_gui_layer);
 	xi_input_on_quit(addons_shutdown);

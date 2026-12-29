@@ -19,6 +19,8 @@
  *                          overlay
  *   --data-dir <folder>    where host64 writes its own files (default:
  *                          beside it)
+ *   --addons-cfg <file>    which addons load, in place of the data
+ *                          folder's addons.cfg
  *   --server <name or a.b.c.d>
  *   --session <V>          a launcher's sign-in: 16 characters, or 32 hex
  *                          digits
@@ -172,6 +174,7 @@
 #include "../runtime/portable/winapi/dinput.h"
 #include "../runtime/portable/winapi/ws2.h"
 #include "plat.h"
+#include "savefile.h"
 #include "vfs.h"
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
@@ -2407,11 +2410,19 @@ static int stand_in(const char *data_dir, const char *argv0, const char *name,
 		snprintf(host, sizeof host, "%.*s%s", (int)(dir_end - argv0),
 			 argv0, name);
 	}
-	PlatFile *f =
-		plat_file_open(host, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
-	int ok = f && plat_file_write(f, bytes, n) == n;
-	if (f)
+	/* Another game may be reading the file, so a good one is kept. */
+	size_t had = 0;
+	unsigned char *old = plat_read_file(host, &had);
+	int ok = old && had == n && !memcmp(old, bytes, n);
+	PlatFile *f = ok ? NULL :
+			   plat_file_open(host, PLAT_WRITE | PLAT_CREATE |
+							PLAT_TRUNCATE);
+
+	free(old);
+	if (f) {
+		ok = plat_file_write(f, bytes, n) == n;
 		plat_file_close(f);
+	}
 	if (!ok) {
 		fprintf(stderr, "cannot write %s\n", host);
 		return 0;
@@ -2611,6 +2622,10 @@ static char *user_fallback(const char *host_game, const char *data_dir)
 		for (char *c = out; *c; ++c)
 			if (*c == '/')
 				*c = '\\';
+
+	/* A second game waits for the first one's copy. */
+	PlatFile *lock = savefile_lock(out, 10000);
+
 	if (!plat_stat(out, &st)) {
 		copy_tree(user, out, 0);
 		const char *local = getenv("LOCALAPPDATA");
@@ -2628,6 +2643,7 @@ static char *user_fallback(const char *host_game, const char *data_dir)
 		rt_log("[recomp] USER: %s can't be written, so it is %s\n",
 		       user, out);
 	}
+	savefile_unlock(lock);
 	return out;
 }
 #endif
@@ -2755,6 +2771,8 @@ int main(int argc, char **argv)
 			finals[nfinals++] = argv[i + 1];
 		else if (!strcmp(argv[i], "--data-dir"))
 			data_dir = argv[i + 1];
+		else if (!strcmp(argv[i], "--addons-cfg"))
+			addons_set_cfg(argv[i + 1]);
 		else if (!strcmp(argv[i], "--addon-harness"))
 			addon_harness = argv[i + 1];
 

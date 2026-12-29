@@ -215,6 +215,8 @@ void xi_gui_stop(void);
 
 /* Pushes the native xi table for an addon's state. */
 void xi_lua_open(lua_State *L, Addon *a);
+/* Lets addons get messages from the player's other games. */
+void xi_lua_ipc_init(void);
 /*
  * An embedded Lua source, from generated/addons_lua.c (built from
  * host/addons/lua/).

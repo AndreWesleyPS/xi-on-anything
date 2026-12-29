@@ -52,6 +52,7 @@
 
 #include "../cachedir.h"
 #include "../gfx.h"
+#include "../recfile.h"
 /*
  * AMD's FSR SDK (upscale 2): its C API, with the DLLs loaded at run time
  * (fsr_sdk_load).
@@ -2081,22 +2082,13 @@ static void record_job(const PipeJob *j)
 	if (ro && ro[0] && ro[0] != '0')
 		return;
 #endif
+	const struct pipe_rec r = { &j->k, sizeof(j->k), j->vs,
+				    j->ps, j->nvs,	 j->nps };
+
 	if (!g_pipe_cache[0])
 		return;
-	uint32_t hdr[2] = { PIPE_MAGIC, (uint32_t)sizeof(PipeKey) };
 	EnterCriticalSection(&g_pipe_file_lock);
-	FILE *f = fopen(g_pipe_cache, "ab");
-	if (f) {
-		fwrite(hdr, 4, 2, f);
-		fwrite(&j->k, sizeof j->k, 1, f);
-		fwrite(&j->nvs, 4, 1, f);
-		if (j->nvs)
-			fwrite(j->vs, 4, j->nvs, f);
-		fwrite(&j->nps, 4, 1, f);
-		if (j->nps)
-			fwrite(j->ps, 4, j->nps, f);
-		fclose(f);
-	}
+	pipe_rec_append(g_pipe_cache, PIPE_MAGIC, &r);
 	LeaveCriticalSection(&g_pipe_file_lock);
 }
 
@@ -2144,35 +2136,27 @@ static void queue_job(const PipeKey *k, const uint32_t *vs, uint32_t nvs,
 static void prewarm_pipelines(void)
 {
 	char path[900];
-	if (!cache_dir(path, sizeof path))
+	struct pipe_rec r;
+	size_t size, at = 0;
+	uint32_t n = 0;
+
+	if (!cache_dir(path, sizeof(path)))
 		return;
-	snprintf(g_pipe_cache, sizeof g_pipe_cache, "%s\\pipelines.d3d12.v1",
+	snprintf(g_pipe_cache, sizeof(g_pipe_cache), "%s\\pipelines.d3d12.v1",
 		 path);
-	FILE *f = fopen(g_pipe_cache, "rb");
-	if (!f)
-		return;
-	uint32_t n = 0, hdr[2];
-	while (fread(hdr, 4, 2, f) == 2 && hdr[0] == PIPE_MAGIC &&
-	       hdr[1] == sizeof(PipeKey)) {
+	uint8_t *recs = recfile_load(g_pipe_cache, pipe_rec_size, &size);
+
+	while (pipe_rec_next(recs, size, &at, PIPE_MAGIC, sizeof(PipeKey),
+			     &r)) {
 		PipeKey k;
-		uint32_t nvs = 0, nps = 0, *vs = NULL, *ps = NULL;
-		int ok = fread(&k, sizeof k, 1, f) == 1 &&
-			 fread(&nvs, 4, 1, f) == 1 && nvs <= 65536;
-		if (ok && nvs)
-			vs = (uint32_t *)malloc(4u * nvs),
-			ok = fread(vs, 4, nvs, f) == nvs;
-		ok = ok && fread(&nps, 4, 1, f) == 1 && nps <= 65536;
-		if (ok && nps)
-			ps = (uint32_t *)malloc(4u * nps),
-			ok = fread(ps, 4, nps, f) == nps;
-		if (ok)
-			queue_job(&k, vs, nvs, ps, nps, 0), n++;
-		free(vs);
-		free(ps);
-		if (!ok)
-			break;
+
+		memcpy(&k, r.key, sizeof(k));
+		queue_job(&k, r.vs, r.nvs, r.ps, r.nps, 0);
+		n++;
 	}
-	fclose(f);
+	free(recs);
+	if (!n)
+		return;
 	fprintf(stderr,
 		"[recomp] gfx: building %u pipelines from %s in the background\n",
 		n, g_pipe_cache);
