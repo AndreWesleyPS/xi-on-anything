@@ -70,7 +70,11 @@ void d3d8_host_tss(uint32_t stage, uint32_t type, uint32_t v)
 
 void d3d8_host_effect(int on)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_effect_draw = (uint8_t)(on != 0);
+#else
+	(void)on;
+#endif
 }
 
 #pragma weak gfx_feedback_hold

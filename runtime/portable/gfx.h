@@ -510,6 +510,7 @@ struct GfxKept {
 };
 int gfx_kept_draw(const struct GfxKept *q);
 struct D3d8OwnLight;
+struct GfxNative;
 /* A lit piece of the town whose list has its light (gfx_gx_own.h). */
 int gfx_kept_own(const struct GfxKept *q, const struct GfxNative *x,
 		 const struct D3d8OwnLight *in);
