@@ -6,7 +6,7 @@
  * from the enemies that are after you: engaged, and unclaimed or claimed
  * by your party or alliance. Ones in front of you or in the camera's view
  * come first. One behind is picked only when none is in front. Among
- * those, the nearest wins, after two choices in Config:
+ * those, the nearest wins, after two settings:
  *
  *   Health   lowest first or highest first
  *   Claim    unclaimed (yellow) first or claimed (red) first
@@ -18,7 +18,6 @@
  * camera's view counts. With nothing that way the target stays. The game's
  * own cycling is not used: it also takes things behind the camera.
  *
- *	autotarget on|off
  *	autotarget health any|lowest|highest
  *	autotarget claim any|unclaimed|claimed
  *	autotarget left|right     the swipes, for a key bind
@@ -58,9 +57,9 @@ enum { HEALTH_OFF, HEALTH_LOWEST, HEALTH_HIGHEST };
 enum { CLAIM_OFF, CLAIM_YELLOW, CLAIM_RED };
 
 static struct {
-	int on, health, claim, swipe;
+	int health, claim, swipe;
 	uint32_t take, skip; /* the masks the game last asked with */
-} g_at = { .on = 1, .swipe = 1, .take = MASK_DEFAULT };
+} g_at = { .swipe = 1, .take = MASK_DEFAULT };
 
 struct pick {
 	uint32_t actor;
@@ -233,7 +232,7 @@ static void wrap_auto(Guest *g)
 
 	g_at.take = take;
 	g_at.skip = skip;
-	actor = g_at.on ? pick(take, skip) : 0;
+	actor = pick(take, skip);
 	if (!actor) {
 		RT_NEXT(target_auto, wrap_auto, g);
 		return;
@@ -337,11 +336,6 @@ static void on_event(struct xi_event *e, int kind)
 
 static const struct xi_events_client SWIPES = { on_event, listens, NULL };
 
-static void set_on(float v)
-{
-	g_at.on = v != 0;
-}
-
 static void set_health(float v)
 {
 	g_at.health = (int)v;
@@ -358,50 +352,33 @@ static void set_swipe(float v)
 }
 
 static const struct config_row ROWS[] = {
-	{ "Interface",
-	  "Auto-target",
-	  "Auto-target",
-	  "autotarget",
-	  "on",
-	  2,
-	  { "Game's", "Enemies After You" },
-	  { 0, 1 },
-	  1,
-	  "Enemies after you: the nearest one in front of you, then behind.",
-	  set_on },
-	{ "Interface",
-	  "Auto-target",
-	  "Health",
-	  "autotarget",
-	  "health",
-	  3,
-	  { "Any", "Lowest First", "Highest First" },
-	  { 0, 1, 2 },
-	  0,
-	  "Which enemy's health comes first. Distance decides the rest.",
-	  set_health },
-	{ "Interface",
-	  "Auto-target",
-	  "Claim",
-	  "autotarget",
-	  "claim",
-	  3,
-	  { "Any", "Unclaimed First", "Claimed First" },
-	  { 0, 1, 2 },
-	  0,
-	  "Unclaimed: a yellow name. Claimed: red, by you or your party.",
-	  set_claim },
-	{ "Interface",
-	  "Auto-target",
-	  "Swipe",
-	  "autotarget",
-	  "swipe",
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  1,
-	  "Touch screens: swipe left or right for the next target that way.",
-	  set_swipe },
+	{ .label = "Health",
+	  .section = "autotarget",
+	  .key = "health",
+	  .nopt = 3,
+	  .opt = { "Any", "Lowest First", "Highest First" },
+	  .val = { 0, 1, 2 },
+	  .dflt = 0,
+	  .help = "Which enemy's health comes first. Distance decides the rest.",
+	  .changed = set_health },
+	{ .label = "Claim",
+	  .section = "autotarget",
+	  .key = "claim",
+	  .nopt = 3,
+	  .opt = { "Any", "Unclaimed First", "Claimed First" },
+	  .val = { 0, 1, 2 },
+	  .dflt = 0,
+	  .help = "Unclaimed: a yellow name. Claimed: red, by you or your party.",
+	  .changed = set_claim },
+	{ .label = "Swipe",
+	  .section = "autotarget",
+	  .key = "swipe",
+	  .nopt = 2,
+	  .opt = { "Off", "On" },
+	  .val = { 0, 1 },
+	  .dflt = 1,
+	  .help = "Touch screens: swipe left or right for the next target that way.",
+	  .changed = set_swipe },
 };
 
 /* Index of word w in list[0..n), or -1. */
@@ -421,7 +398,6 @@ static void save(const char *key, int v, void (*set)(float))
 
 static int command(const char *line, int console)
 {
-	static const char *const ONOFF[] = { "off", "on" };
 	static const char *const HEALTH[] = { "any", "lowest", "highest" };
 	static const char *const CLAIM[] = { "any", "unclaimed", "claimed" };
 	char w[3][256];
@@ -429,9 +405,7 @@ static int command(const char *line, int console)
 	const char *last = n == 3 ? w[2] : "";
 
 	(void)console;
-	if (n == 2 && word(w[1], ONOFF, 2) >= 0) {
-		save("on", word(w[1], ONOFF, 2), set_on);
-	} else if (n == 2 && !strcmp(w[1], "left")) {
+	if (n == 2 && !strcmp(w[1], "left")) {
 		swipe(-1);
 	} else if (n == 2 && !strcmp(w[1], "right")) {
 		swipe(1);
@@ -442,7 +416,6 @@ static int command(const char *line, int console)
 		   word(last, CLAIM, 3) >= 0) {
 		save("claim", word(last, CLAIM, 3), set_claim);
 	} else {
-		xi_chat_write(HINT_MODE, "autotarget on|off");
 		xi_chat_write(HINT_MODE,
 			      "autotarget health any|lowest|highest");
 		xi_chat_write(HINT_MODE,
@@ -454,7 +427,6 @@ static int command(const char *line, int console)
 
 int mod_autotarget(void)
 {
-	set_on(config_get_float("autotarget", "on", 1));
 	set_health(config_get_float("autotarget", "health", 0));
 	set_claim(config_get_float("autotarget", "claim", 0));
 	set_swipe(config_get_float("autotarget", "swipe", 1));

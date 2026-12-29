@@ -21,6 +21,7 @@ mod installer;
 mod ios_game;
 mod installs;
 mod lsb;
+mod mods;
 mod gameupdate;
 mod gamever;
 mod phone;
@@ -1012,6 +1013,30 @@ fn addons_enable(app: AppHandle, account: Option<String>, name: String, on: bool
     addons::enable(&config_dir(&app)?, account.as_deref(), &name, on)
 }
 
+/// The mods built into the account's game, or None when its client does not list them (mods.rs).
+#[tauri::command]
+async fn mods_list(app: AppHandle, account_id: String) -> Result<Option<Vec<mods::Mod>>, String> {
+    let data = config_dir(&app)?;
+    let cfg = config::load(&data);
+    let account = find_account(&cfg, &account_id)?;
+    let own = paths(&app, &cfg)?.host;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = game::ensure_client(&cfg, &account)?.unwrap_or(own);
+        Ok(mods::list(&host, &data))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn mods_enable(app: AppHandle, running: State<Arc<Running>>, switches: Vec<mods::Switch>) -> Result<(), String> {
+    // a running game writes its own copy of mods.cfg over this
+    if game::is_running(&running) {
+        return Err("Quit FINAL FANTASY XI before changing its mods.".into());
+    }
+    mods::enable(&config_dir(&app)?, &switches)
+}
+
 /// Shows an installed addon's folder, or its settings folder, in the file manager. The folder is
 /// found from the kind and name, never taken from the window.
 #[tauri::command]
@@ -1495,6 +1520,8 @@ pub fn run() {
             addons_remove,
             addons_enable,
             addons_open_folder,
+            mods_list,
+            mods_enable,
             launcher_update,
             update_launcher,
             platform_info,

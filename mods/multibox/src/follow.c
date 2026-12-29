@@ -1,7 +1,8 @@
 /*
- * Walks behind the character of another game, along the way it went. The
- * walking is the game's own auto-run, so it is as fast as the player's and
- * the game sends it as usual.
+ * Walks with the character of another game: behind it along the way it went,
+ * or at a place of its own in the formation (formation.h). The walking is the
+ * game's own auto-run, so it is as fast as the player's and the game sends it
+ * as usual.
  *
  * When the other character crosses a zone line its game says so, and this one
  * walks to that place and on, over the line. In the new zone it goes on
@@ -13,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "formation.h"
 #include "multibox.h"
 #include "trail.h"
 
@@ -42,11 +44,26 @@
 /* Stopped, it starts again only this much farther away. */
 #define SLACK 1.0f
 #define TOO_FAR 60.0f
+#define STILL_NS (250 * MS)
+/* This far past its place, a follower takes the leader's way instead. */
+#define ASTRAY 6.0f
+/* Walking this long and getting nowhere is a wall. */
+#define STUCK_NS (1000 * MS)
+#define STUCK_MOVED 0.5f
+#define DETOUR_NS (2500 * MS)
 
 static struct {
 	char who[FOLLOW_NAME];
 	float distance;
 	struct trail trail;
+	int formation;
+	uint64_t ahead; /* the game of the one walked behind */
+	float at_x, at_y; /* where that one last was */
+	uint64_t moved_ns;
+	float walked; /* how far, in this zone */
+	float mark_x, mark_y; /* this character, when last checked */
+	uint64_t mark_ns;
+	uint64_t detour_ns; /* on the leader's way until then */
 	int together; /* the other was in this zone when last heard */
 	uint64_t wait_ns;
 	uint64_t over_ns; /* walking over a zone line since, or 0 */
@@ -99,9 +116,17 @@ static int can_walk(const struct peer *me)
 /* Where the other went, noted even while this one cannot walk. */
 static void watch(const struct peer *p)
 {
-	if (!g_f.together)
+	if (g_f.together) {
+		g_f.walked += hypotf(p->x - g_f.at_x, p->y - g_f.at_y);
+	} else {
 		trail_clear(&g_f.trail);
+		g_f.walked = 0;
+	}
 	g_f.together = 1;
+	if (p->x != g_f.at_x || p->y != g_f.at_y)
+		g_f.moved_ns = life_now_ns();
+	g_f.at_x = p->x;
+	g_f.at_y = p->y;
 	trail_add(&g_f.trail, p->x, p->y);
 }
 
@@ -124,6 +149,70 @@ static void behind(const struct peer *p, const struct peer *me)
 		dy = (p->y - me->y) / d;
 	}
 	run(dx, dy);
+}
+
+/* Whether a wall is in the way of someone walking straight to its place. */
+static int stuck(const struct peer *me)
+{
+	uint64_t now = life_now_ns();
+	int nowhere;
+
+	if (g_f.running && now - g_f.mark_ns < STUCK_NS)
+		return 0;
+	nowhere = g_f.running &&
+		  hypotf(me->x - g_f.mark_x, me->y - g_f.mark_y) < STUCK_MOVED;
+	g_f.mark_x = me->x;
+	g_f.mark_y = me->y;
+	g_f.mark_ns = now;
+	return nowhere;
+}
+
+/*
+ * To this character's place beside or behind the leader. Until the leader
+ * has walked far enough the place may be back over the zone line both just
+ * crossed, so it stays behind.
+ */
+static void in_place(const struct peer *p, const struct peer *me)
+{
+	const struct peer *before;
+	float across, back, dx, dy, hx = g_f.trail.dx, hy = g_f.trail.dy;
+	float d = hypotf(p->x - me->x, p->y - me->y), reach;
+	uint64_t now = life_now_ns();
+
+	if (!formation_place(g_f.formation, multibox_slot(g_f.who, &before),
+			     &across, &back)) {
+		behind(p, me);
+		return;
+	}
+	across *= g_f.distance;
+	back *= g_f.distance;
+	reach = hypotf(across, back) + ASTRAY;
+	if (stuck(me))
+		g_f.detour_ns = now + DETOUR_NS;
+	if (d > reach || g_f.walked < reach || now < g_f.detour_ns) {
+		behind(p, me);
+		return;
+	}
+	trail_trim(&g_f.trail, (int)reach);
+	dx = p->x - hx * back + hy * across - me->x;
+	dy = p->y - hy * back - hx * across - me->y;
+	if (!can_walk(me) ||
+	    !formation_step(dx, dy, hx, hy, now - g_f.moved_ns < STILL_NS,
+			    g_f.running, &dx, &dy)) {
+		halt();
+		return;
+	}
+	run(dx, dy);
+}
+
+/* The leader, or in a line the follower before this one. */
+static const struct peer *ahead(void)
+{
+	const struct peer *before = NULL;
+
+	if (g_f.formation == FORMATION_LINE)
+		multibox_slot(g_f.who, &before);
+	return before ? before : peers_find(g_f.who);
 }
 
 /* The other has crossed a zone line at the end of the trail. */
@@ -152,9 +241,7 @@ static void over_the_line(const struct peer *me)
 
 void follow_crossed(uint64_t from)
 {
-	const struct peer *p = peers_find(g_f.who);
-
-	if (p && p->from == from && g_f.together)
+	if (from == g_f.ahead && g_f.together)
 		g_f.over_ns = life_now_ns();
 }
 
@@ -172,12 +259,18 @@ static void step(void)
 	}
 	if (xi_game_rd8(xi_game_target() + T_BY_HAND))
 		wait_for(BY_HAND_NS);
-	p = peers_find(g_f.who);
 	if (g_f.over_ns) {
 		over_the_line(me);
-	} else if (p && p->where == PEER_IN && p->zone == me->zone) {
+		return;
+	}
+	p = ahead();
+	if (p && p->from != g_f.ahead) {
+		g_f.ahead = p->from;
+		g_f.together = 0;
+	}
+	if (p && p->where == PEER_IN && p->zone == me->zone) {
 		watch(p);
-		behind(p, me);
+		in_place(p, me);
 	} else {
 		g_f.together = 0;
 		halt();
@@ -237,6 +330,8 @@ void follow_stop(void)
 	g_f.together = 0;
 	g_f.wait_ns = 0;
 	g_f.over_ns = 0;
+	g_f.ahead = 0;
+	g_f.detour_ns = 0;
 }
 
 const char *follow_who(void)
@@ -247,6 +342,11 @@ const char *follow_who(void)
 void follow_distance(float yalms)
 {
 	g_f.distance = yalms;
+}
+
+void follow_formation(float formation)
+{
+	g_f.formation = (int)formation;
 }
 
 void follow_init(void)

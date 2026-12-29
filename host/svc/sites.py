@@ -12,6 +12,10 @@ gameui works on the menu manager's windows:
   compass_draw      (wraps) the compass and the clock beside it
 
 The window draw must call the tick first.
+
+contact works on the player's movement:
+
+  contact_actor     (wraps) whether a character in the way holds the player
 """
 import re
 import sys
@@ -33,6 +37,8 @@ PATTERNS = {
                       '8D 44 24 20 53 8D 4C 24 20 50 51 E8',
     'compass_draw': '81 EC 9C 00 00 00 53 55 56 8B D9 57 89 5C 24 40 E8 '
                     '? ? ? ? 8B CB E8 ? ? ? ? 8B CB E8 ? ? ? ? 8A 43 0D',
+    'contact_actor': '83 EC 1C 55 56 57 8B F9 E8 ? ? ? ? D9 5C 24 0C 8B CF '
+                     '33 ED E8 ? ? ? ? 3C 03 0F 83',
 }
 ADDRESSES = ('menu_window_tick',)
 

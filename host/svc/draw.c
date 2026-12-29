@@ -6,6 +6,7 @@
 
 #include "../addons/d3d_ffi.h"
 #include "draw.h"
+#include "undo.h"
 
 #define STEPS_MAX 32
 #define IMAGES_MAX 256
@@ -31,6 +32,19 @@ static struct {
 } g_images[IMAGES_MAX];
 static int g_nimages;
 
+static void undo(void *fn, void *unused)
+{
+	int i = 0;
+
+	(void)unused;
+	while (i < g_nsteps && (void *)g_steps[i].fn != fn)
+		++i;
+	if (i == g_nsteps)
+		return;
+	memmove(&g_steps[i], &g_steps[i + 1],
+		(size_t)(--g_nsteps - i) * sizeof(g_steps[0]));
+}
+
 int draw_add(const char *name, int layer, void (*fn)(uint32_t w, uint32_t h))
 {
 	for (int i = 0; i < g_nsteps; ++i)
@@ -41,6 +55,7 @@ int draw_add(const char *name, int layer, void (*fn)(uint32_t w, uint32_t h))
 	g_steps[g_nsteps].name = name;
 	g_steps[g_nsteps].layer = layer;
 	g_steps[g_nsteps++].fn = fn;
+	undo_add(undo, (void *)fn, NULL);
 	return 0;
 }
 

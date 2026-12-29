@@ -15,6 +15,9 @@ In any window, `/multibox` (or `/mb`) does this:
 | `follow [name]` | Walks behind that character. The name can be left out when there is only one other. |
 | `followme` | The other characters follow this one. |
 | `stop`, `stop all` | Stops following, here or in every game. |
+| `formation <name>` | How the others walk: `default`, `classic`, `triangle` or `rows`. |
+| `collision on`, `collision off` | Whether your characters block each other. |
+| `party` | Invites the other characters. Their games join by themselves. |
 | `distance <yalms>` | How close to follow, 0.5 to 20. |
 | `panel` | Shows or hides the list of the other characters. |
 | `reset` | Puts the list back in its place. Shift+drag moves it. |
@@ -24,7 +27,29 @@ zone lines. It waits while this character casts, shoots or uses an item, and
 while the player moves it by hand. It does not follow a warp, but goes on
 once both are in one zone again.
 
-The settings are under Config > HUD > Multi-box.
+| Formation | Places |
+| --- | --- |
+| Default | Everyone straight behind the leader. |
+| Classic | One line, each behind the one before it. |
+| Triangle | A V with the leader at its point, and the fifth straight behind the leader. |
+| Rows | Three across: two beside the leader, the rest behind. |
+
+Places go by name, so when one leaves, the others close up. The follow
+distance is the step between two places. After a zone line the others stay
+behind the leader until it has walked a few steps. A follower stopped by a
+wall takes the leader's way for a moment.
+
+Your characters walk through each other. Everyone else still blocks as the
+game has it. This needs the build's `contact_actor` site
+(`host/svc/sites.json`).
+
+With Auto-Party on, whoever follows a character is invited to its party and
+joins. The leader must be alone or lead its party. A character already in a
+party is left there. Only invitations from your own characters are taken.
+
+The settings are in the mod's window: Config > Addons > Settings, or
+`/addon settings multibox`. A change reaches the other games at once, except
+whether the list is shown.
 
 ## Other platforms
 
@@ -100,7 +125,7 @@ at a time, nothing here locks or merges.
 | `USER` | One folder for each character, so two games write different files. The first copy out of a read-only install is made by one game while the other waits. |
 
 A game reads its settings when it starts, so most changes made in one window
-reach the others at their next start.
+reach the others at their next start. The multi-box settings go at once.
 
 ## Starting accounts together
 
@@ -122,7 +147,8 @@ On a Mac, tick **Show all games in one window** in the launcher: see
   real processes. It also builds for Windows.
 - `svctest` runs `tests/svc/peers_test.c`: characters shared between two
   processes, damaged messages, and games that quit, crash or go silent.
-- `svctest` runs `tests/host/trail_test.c`: the way a follower walks.
+- `svctest` runs `tests/host/trail_test.c` and `formation_test.c`: the way a
+  follower walks, and its place in each formation.
 - `svctest` also runs `tests/runtime/savefile_test.c`: four processes saving
   to one file, and the file lock.
 - `svctest` runs `tests/runtime/recfile_test.c` too: four processes adding to

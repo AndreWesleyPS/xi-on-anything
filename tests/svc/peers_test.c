@@ -12,6 +12,11 @@
 #include "../../host/svc/peers.h"
 #include "proc.h"
 
+void rt_log(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
 static int g_fail;
 static struct peer g_me;
 static uint64_t g_now_ns = 1;

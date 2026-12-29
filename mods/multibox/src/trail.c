@@ -25,6 +25,14 @@ void trail_skip(struct trail *t)
 	t->n = 0;
 }
 
+void trail_trim(struct trail *t, int n)
+{
+	if (t->n <= n)
+		return;
+	t->first = at(t, t->n - n);
+	t->n = n;
+}
+
 void trail_add(struct trail *t, float x, float y)
 {
 	int i;

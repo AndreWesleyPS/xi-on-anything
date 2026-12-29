@@ -783,7 +783,7 @@ fn relay_line(account_id: &str, line: &str, answers: Arc<Mutex<std::process::Chi
 
 /// The client for an account: the one the launcher carries for the install's game build. None
 /// when the player names their own host64 (Game files › Advanced): that one is used as it is.
-fn ensure_client(cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
+pub fn ensure_client(cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
     // Android and iOS: the game is in this app, one library per game build
     if !cfg.host_program.is_empty() || cfg!(any(target_os = "android", target_os = "ios")) {
         return Ok(None);

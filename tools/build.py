@@ -450,10 +450,11 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\svc\\overlay.c', 'host\\svc\\cmd.c', 'host\\svc\\panel.c',
              'host\\svc\\clock.c',
              'host\\svc\\draw.c', 'host\\svc\\gameui.c',
-             'host\\svc\\claims.c', 'host\\svc\\ipc.c',
+             'host\\svc\\claims.c', 'host\\svc\\contact.c',
+             'host\\svc\\ipc.c',
              'host\\svc\\ipc_local.c', 'host\\svc\\peers.c',
              'host\\svc\\peers_game.c',
-             'host\\svc\\mods.c', 'host\\mod_list.c',
+             'host\\svc\\mods.c', 'host\\svc\\undo.c', 'host\\mod_list.c',
              'generated\\mods\\mods_table.c'] + mods.sources('\\')
 HOST_SOURCES = HOST_BASE + GFX_SOURCES
 # mbedtls: the LandSandBoat sign-in's TLS when SChannel has no TLS 1.3

@@ -72,6 +72,8 @@
 
 #define ACROSS_MIN 0.1f
 #define ACROSS_MAX 0.6f
+#define SIZE 0.22f
+#define OPACITY_MIN 0.1f
 #define ZOOM_MIN 0.5f
 #define ZOOM_MAX 4.0f
 #define WHEEL_STEP 1.15f
@@ -755,9 +757,9 @@ static const struct xi_events_client EVENTS = { raise_event, listens, active };
 
 /* --- settings ------------------------------------------------------------- */
 
-static void set_shown(float v)
+static void show(int on)
 {
-	g_mm.shown = v != 0;
+	g_mm.shown = on;
 	if (g_mm.shown)
 		gameui_hide("compass");
 	else
@@ -780,58 +782,87 @@ static void set_fade(float v)
 	g_mm.moved_ns = 0;
 }
 
+static void set_zoom(float v)
+{
+	g_mm.zoom = clampf(v, ZOOM_MIN, ZOOM_MAX);
+}
+
+static void set_size(float v)
+{
+	g_mm.size = clampf(v, ACROSS_MIN, ACROSS_MAX);
+}
+
+static void set_opacity(float v)
+{
+	g_mm.opacity = clampf(v, OPACITY_MIN, 1);
+}
+
+static void turned_off(void)
+{
+	g_mm.live = 0;
+	g_mm.dragging = 0;
+	gameui_show("compass");
+}
+
 static const struct config_row ROWS[] = {
-	{ "HUD",
-	  "Minimap",
-	  "Minimap",
-	  "minimap",
-	  "shown",
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  1,
-	  "The wheel zooms it. Shift+drag moves it, Shift+wheel sizes it.",
-	  set_shown },
-	{ "HUD",
-	  "Minimap",
-	  "Direction",
-	  "minimap",
-	  "turn",
-	  2,
-	  { "North Up", "Camera Up" },
-	  { 0, 1 },
-	  0,
-	  "Which way the top of the minimap faces.",
-	  set_turn },
-	{ "HUD",
-	  "Minimap",
-	  "Markers",
-	  "minimap",
-	  "dots",
-	  3,
-	  { "Off", "Party", "All" },
-	  { DOTS_OFF, DOTS_PARTY, DOTS_ALL },
-	  DOTS_ALL,
-	  "Who the minimap marks.",
-	  set_dots },
-	{ "HUD",
-	  "Minimap",
-	  "Standing Still",
-	  "minimap",
-	  "fade",
-	  2,
-	  { "Show", "Fade" },
-	  { 0, 1 },
-	  0,
-	  "Fade: the minimap goes away until you move.",
-	  set_fade },
+	{ .label = "Direction",
+	  .section = "minimap",
+	  .key = "turn",
+	  .nopt = 2,
+	  .opt = { "North Up", "Camera Up" },
+	  .val = { 0, 1 },
+	  .dflt = 0,
+	  .help = "Which way the top of the minimap faces.",
+	  .changed = set_turn },
+	{ .label = "Markers",
+	  .section = "minimap",
+	  .key = "dots",
+	  .nopt = 3,
+	  .opt = { "Off", "Party", "All" },
+	  .val = { DOTS_OFF, DOTS_PARTY, DOTS_ALL },
+	  .dflt = DOTS_ALL,
+	  .help = "Who the minimap marks.",
+	  .changed = set_dots },
+	{ .label = "Standing Still",
+	  .section = "minimap",
+	  .key = "fade",
+	  .nopt = 2,
+	  .opt = { "Show", "Fade" },
+	  .val = { 0, 1 },
+	  .dflt = 0,
+	  .help = "Fade: the minimap goes away until you move.",
+	  .changed = set_fade },
+	{ .label = "Zoom",
+	  .section = "minimap",
+	  .key = "zoom",
+	  .lo = ZOOM_MIN,
+	  .hi = ZOOM_MAX,
+	  .dflt = 1,
+	  .help = "The wheel over the minimap zooms it too.",
+	  .changed = set_zoom },
+	{ .label = "Size",
+	  .section = "minimap",
+	  .key = "size",
+	  .lo = ACROSS_MIN,
+	  .hi = ACROSS_MAX,
+	  .dflt = SIZE,
+	  .help = "Shift+wheel sizes it too. Shift+drag moves it.",
+	  .changed = set_size },
+	{ .label = "Opacity",
+	  .section = "minimap",
+	  .key = "opacity",
+	  .lo = OPACITY_MIN,
+	  .hi = 1,
+	  .dflt = 1,
+	  .help = "How solid the minimap is.",
+	  .changed = set_opacity },
 };
 
 static void place_defaults(void)
 {
 	g_mm.x = 0.01f;
 	g_mm.y = 0.15f;
-	g_mm.size = 0.22f;
+	g_mm.size = SIZE;
 	g_mm.zoom = 1;
 	g_mm.opacity = 1;
 }
@@ -858,14 +889,13 @@ static int command(const char *line, int console)
 
 	(void)console;
 	if (n < 2) {
-		set_shown(!g_mm.shown);
-		config_set_float("minimap", "shown", (float)g_mm.shown);
+		show(!g_mm.shown);
 	} else if (!strcmp(w[1], "zoom")) {
 		number("zoom", w[2], &g_mm.zoom, ZOOM_MIN, ZOOM_MAX);
 	} else if (!strcmp(w[1], "size")) {
 		number("size", w[2], &g_mm.size, ACROSS_MIN, ACROSS_MAX);
 	} else if (!strcmp(w[1], "opacity")) {
-		number("opacity", w[2], &g_mm.opacity, 0.1f, 1);
+		number("opacity", w[2], &g_mm.opacity, OPACITY_MIN, 1);
 	} else if (!strcmp(w[1], "reset")) {
 		place_defaults();
 		save();
@@ -882,12 +912,8 @@ int mod_minimap(void)
 	place_defaults();
 	g_mm.x = clampf(config_get_float("minimap", "x", g_mm.x), 0, 1);
 	g_mm.y = clampf(config_get_float("minimap", "y", g_mm.y), 0, 1);
-	g_mm.size = clampf(config_get_float("minimap", "size", g_mm.size),
-			   ACROSS_MIN, ACROSS_MAX);
-	g_mm.zoom = clampf(config_get_float("minimap", "zoom", g_mm.zoom),
-			   ZOOM_MIN, ZOOM_MAX);
-	g_mm.opacity =
-		clampf(config_get_float("minimap", "opacity", 1), 0.1f, 1);
+	undo_call(turned_off);
+	show(1);
 	for (size_t i = 0; i < sizeof(ROWS) / sizeof(*ROWS); ++i) {
 		const struct config_row *r = &ROWS[i];
 

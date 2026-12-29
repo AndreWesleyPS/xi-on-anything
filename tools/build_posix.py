@@ -251,8 +251,10 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/svc/patch.c', 'host/svc/game.c',
                 'host/svc/res.c', 'host/svc/keys.c',
                 'host/svc/overlay.c', 'host/svc/cmd.c', 'host/svc/mods.c',
+                'host/svc/undo.c',
                 'host/svc/panel.c', 'host/svc/clock.c', 'host/svc/draw.c',
                 'host/svc/gameui.c', 'host/svc/claims.c',
+                'host/svc/contact.c',
                 'host/svc/ipc.c', 'host/svc/ipc_local.c',
                 'host/svc/peers.c', 'host/svc/peers_game.c',
                 'host/mod_list.c', 'generated/mods/mods_table.c'
@@ -788,7 +790,8 @@ def svctest():
     run(CC + CFLAGS + ['-o', 'build/svc_test/svc_test',
                        'tests/svc/svc_test.c', 'host/svc/life.c',
                        'host/svc/config.c', 'host/svc/overlay.c',
-                       'host/svc/mods.c', 'runtime/portable/savefile.c',
+                       'host/svc/mods.c', 'host/svc/undo.c',
+                       'runtime/hookreg.c', 'runtime/portable/savefile.c',
                        'runtime/portable/plat_posix.c'])
     run(['build/svc_test/svc_test', 'build/svc_test'])
     run(CC + CFLAGS + ['-o', 'build/svc_test/savefile_test',
@@ -803,18 +806,22 @@ def svctest():
     run(['build/svc_test/recfile_test', 'build/svc_test'])
     run(CC + CFLAGS + ['-o', 'build/svc_test/ipc_test',
                        'tests/svc/ipc_test.c', 'host/svc/ipc.c',
-                       'host/svc/ipc_local.c',
+                       'host/svc/ipc_local.c', 'host/svc/undo.c',
                        'runtime/portable/plat_posix.c'])
     run(['build/svc_test/ipc_test'])
     run(CC + CFLAGS + ['-o', 'build/svc_test/peers_test',
                        'tests/svc/peers_test.c', 'host/svc/peers.c',
                        'host/svc/ipc.c', 'host/svc/ipc_local.c',
-                       'runtime/portable/plat_posix.c'])
+                       'host/svc/undo.c', 'runtime/portable/plat_posix.c'])
     run(['build/svc_test/peers_test'])
     run(CC + CFLAGS + ['-o', 'build/svc_test/trail_test',
                        'tests/host/trail_test.c',
                        'mods/multibox/src/trail.c', '-lm'])
     run(['build/svc_test/trail_test'])
+    run(CC + CFLAGS + ['-o', 'build/svc_test/formation_test',
+                       'tests/host/formation_test.c',
+                       'mods/multibox/src/formation.c', '-lm'])
+    run(['build/svc_test/formation_test'])
 
 
 def wall():
