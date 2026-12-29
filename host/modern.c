@@ -66,7 +66,6 @@
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
 #include "addons/host.h"
-#include "mods/mods.h"
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
@@ -770,8 +769,6 @@ static float get(const Row *r)
 		return (float)d3d8_vector_icons();
 	if (!strcmp(r->key, "@font_textures"))
 		return (float)d3d8_font_textures();
-	if (!strncmp(r->key, "@mods", 5))
-		return (float)mods_on(atoi(r->key + 5));
 	if (!strcmp(r->key, "@addon"))
 		return g_addons && g_addon_top + (r - ADDON_ROWS) < g_addon_n ?
 			       (float)g_addons->get(g_addon_top +
@@ -880,8 +877,6 @@ static void set(const Row *r, float v)
 	} else if (!strcmp(r->key, "@font_textures")) {
 		d3d8_set_font_textures(v != 0.0f);
 		g_host_touched = 1;
-	} else if (!strncmp(r->key, "@mods", 5)) {
-		mods_set_on(atoi(r->key + 5), v != 0.0f);
 	} else if (!strcmp(r->key, "@addon")) {
 		int i = g_addon_top + (int)(r - ADDON_ROWS);
 
@@ -1669,74 +1664,6 @@ static const Row GAMEPAD_ROWS[] = {
 	PAD_ROW("Down", 22, "Down in menus."),
 	PAD_ROW("Left", 23, "Left in menus."),
 	PAD_ROW("Right", 24, "Right in menus."),
-};
-
-/* Our own replacements for parts of the game's interface (host/mods). */
-static const Row MODS_ROWS[] = {
-	HEADER_ROW("Touch"),
-	{ "Actions & Macros",
-	  "@mods0",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Touch keys for the target's actions and your macros, in place of the command menu and macro palettes." },
-	{ "Chat",
-	  "@mods1",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch chat log with tabs, phrase replies and tell cards, in place of the game's log windows." },
-	{ "Party",
-	  "@mods2",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch party list with buffs and debuffs, in place of the game's party and alliance lists." },
-	{ "Target",
-	  "@mods3",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch target card at the top of the screen, in place of the game's target window." },
-	{ "Trusts",
-	  "@mods4",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Trust sets you call with one tap, in place of the game's Trust list." },
-	{ "Equipment",
-	  "@mods5",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Your gear and equip sets, for touch. Replaces the game's Equipment window." },
-	{ "Main menu",
-	  "@mods6",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "The game's main menu as one touch screen, with its sub-menus as lists. Replaces the game's main menu." },
 };
 
 static const Row INTERFACE_ROWS[] = {
@@ -2721,9 +2648,6 @@ static Page PAGES[] = {
 	  0x1c0201u,
 #endif
 	  INTERFACE_ROWS, sizeof INTERFACE_ROWS / sizeof INTERFACE_ROWS[0] },
-	{ "menu    modsw   ", "Mods",
-	  "Our own touch replacements for parts of the game's interface.",
-	  0x1c0201u, MODS_ROWS, SDL_arraysize(MODS_ROWS) },
 	{ "menu    gamepadw", "Gamepad",
 	  "Which button does what: the game's gamepad settings.", 0x1c0209u,
 	  GAMEPAD_ROWS, sizeof GAMEPAD_ROWS / sizeof GAMEPAD_ROWS[0] },

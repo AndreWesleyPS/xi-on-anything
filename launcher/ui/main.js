@@ -1316,7 +1316,7 @@ function renderKinds() {
   document.querySelectorAll("#sheet-addons [data-kind]").forEach((b) => {
     b.classList.toggle("on", b.dataset.kind === addonKind);
     const n = b.dataset.kind === "mods"
-      ? (gameMods || []).filter((x) => x.on && !x.why).length
+      ? (gameMods || []).filter((x) => x.on && !x.why && (x.section !== "touch" || touchGroup()?.on !== false)).length
       : (addonCat?.addons || []).filter((x) => x.kind === b.dataset.kind && x.installed).length;
     b.innerHTML = "";
     b.append(KIND_NAMES[b.dataset.kind]);
@@ -1479,12 +1479,20 @@ function renderAddons(fresh) {
 // The Mods tab: a switch for each mod the account's game has, saved in mods.cfg. The game reads it
 // as it starts.
 const MOD_GROUPS = [["mods", "Loads with the game"], ["touch", "Touch controls and menus"]];
+// The mod that switches all the touch mods. Older games have none.
+const touchGroup = () => (gameMods || []).find((x) => x.section === "mods" && x.key === "touch");
+const touchParts = () => (gameMods || []).filter((x) => x.section === "touch");
 function renderMods() {
   const q = addonQuery.trim().toLowerCase();
   const list = $("#addon-list");
   list.innerHTML = "";
+  const group = touchGroup();
+  const matches = (x) => !q || [x.title, x.key, x.about].some((s) => s.toLowerCase().includes(q));
   for (const [section, title] of MOD_GROUPS) {
-    const shown = (gameMods || []).filter((x) => x.section === section && (!q || [x.title, x.key, x.about].some((s) => s.toLowerCase().includes(q))));
+    let shown = (gameMods || []).filter((x) => x.section === section && x !== group);
+    // the group's own name finds all of it
+    if (section !== "touch" || !group || !q || !matches(group)) shown = shown.filter(matches);
+    if (section === "touch" && group && (shown.length || matches(group))) shown.unshift(group);
     if (!shown.length) continue;
     const head = document.createElement("h3");
     head.className = "mods-head";
@@ -1507,7 +1515,8 @@ function renderMods() {
 
 function modRow(x) {
   const row = document.createElement("div");
-  row.className = "addon installed" + (x.on && !x.why ? "" : " off");
+  const group = touchGroup();
+  row.className = "addon installed" + (group && x.section === "touch" ? " mod-part" : "");
   row.innerHTML = '<div class="addon-text"><span class="addon-name"></span><span class="addon-by"></span><span class="addon-desc"></span></div><div class="addon-actions"><label class="switch addon-on"><input type="checkbox"><span></span></label></div>';
   row.querySelector(".addon-name").textContent = x.title;
   row.querySelector(".addon-desc").textContent = x.about;
@@ -1517,22 +1526,36 @@ function modRow(x) {
   }
   const box = row.querySelector("input");
   box.setAttribute("aria-label", x.title);
-  box.checked = x.on && !x.why;
-  box.disabled = !!x.why;
+  row.showMod = () => {
+    const held = group && x.section === "touch" && !group.on;
+    box.checked = x.on && !x.why;
+    box.disabled = !!x.why || held;
+    row.classList.toggle("off", !x.on || !!x.why || held);
+  };
+  row.showMod();
   box.addEventListener("change", async () => {
-    const on = box.checked;
+    const changes = modChanges(x, box.checked);
     try {
-      await invoke("mods_enable", { section: x.section, key: x.key, on });
-      x.on = on;
+      await invoke("mods_enable", { switches: changes.map(([m, on]) => ({ section: m.section, key: m.key, on })) });
+      for (const [m, on] of changes) m.on = on;
     } catch (err) {
       toast(err, { kind: "error", title: "Mods" });
     }
-    // the row stays, so the keyboard and the gamepad keep their place
-    box.checked = x.on;
-    row.classList.toggle("off", !x.on);
+    // the rows stay, so the keyboard and the gamepad keep their place
+    for (const r of $("#addon-list").children) r.showMod?.();
     renderKinds();
   });
   return row;
+}
+
+// What a click changes. The touch group brings all its parts when none is picked, and goes off with
+// the last one, as in the game.
+function modChanges(x, on) {
+  const group = touchGroup();
+  const parts = touchParts();
+  if (x === group && on && !parts.some((p) => p.on)) return [[x, on], ...parts.map((p) => [p, true])];
+  if (group && x.section === "touch" && !on && !parts.some((p) => p !== x && p.on)) return [[x, on], [group, false]];
+  return [[x, on]];
 }
 
 async function loadMods() {

@@ -32,6 +32,8 @@ static void old_switch(int i)
 
 void mods_want(int i, int on)
 {
+	if (i < 0 || i >= xi_nmods)
+		return;
 	config_set("mods", xi_mods[i].name, on ? "on" : "off");
 	if (on && g_state[i] == MOD_FAILED)
 		g_state[i] = MOD_OFF;

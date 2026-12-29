@@ -1028,12 +1028,12 @@ async fn mods_list(app: AppHandle, account_id: String) -> Result<Option<Vec<mods
 }
 
 #[tauri::command]
-fn mods_enable(app: AppHandle, running: State<Arc<Running>>, section: String, key: String, on: bool) -> Result<(), String> {
+fn mods_enable(app: AppHandle, running: State<Arc<Running>>, switches: Vec<mods::Switch>) -> Result<(), String> {
     // a running game writes its own copy of mods.cfg over this
     if game::is_running(&running) {
         return Err("Quit FINAL FANTASY XI before changing its mods.".into());
     }
-    mods::enable(&config_dir(&app)?, &section, &key, on)
+    mods::enable(&config_dir(&app)?, &switches)
 }
 
 /// Shows an installed addon's folder, or its settings folder, in the file manager. The folder is

@@ -1644,8 +1644,10 @@ extern "C" void xi_gui_mods(void)
 /* The native mods' settings windows (modwin.cpp). */
 extern "C" void xi_gui_mod_settings(void)
 {
-	if (!mods_any_settings_shown())
+	if (!mods_any_settings_shown()) {
+		mods_keep_out(NULL, 0);
 		return;
+	}
 	if (!g_in_frame) {
 		if (!g_frame_w || !g_frame_h)
 			return;

@@ -73,7 +73,21 @@ fn merge(json: &str, cfg: &str) -> Option<Vec<Mod>> {
             m.on = is_on(&m.section, v);
         }
     }
+    touch_group(&mut mods, &cfg);
     Some(mods)
+}
+
+/// The "touch" mod switches all the touch mods. As the game has it: with no line of its own it is
+/// on when one of them is, and with none of them picked it brings them all.
+fn touch_group(mods: &mut [Mod], cfg: &HashMap<(String, String), String>) {
+    let picked = mods.iter().any(|m| m.section == "touch" && m.on);
+    let Some(group) = mods.iter_mut().find(|m| m.section == "mods" && m.key == "touch") else { return };
+    if !cfg.contains_key(&("mods".into(), "touch".into())) {
+        group.on = picked;
+    }
+    if group.on && !picked {
+        mods.iter_mut().filter(|m| m.section == "touch").for_each(|m| m.on = true);
+    }
 }
 
 /// The mods of the client at `host`, or None when it does not list them.
@@ -116,19 +130,31 @@ fn with(text: &str, section: &str, key: &str, value: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Turns a mod on or off from the game's next start.
-pub fn enable(data: &Path, section: &str, key: &str, on: bool) -> Result<(), String> {
-    let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    let values = SECTIONS.iter().find(|(s, ..)| *s == section).filter(|_| plain);
-    let (_, yes, no) = values.ok_or_else(|| format!("No mod {key}."))?;
+/// A mod's switch, set.
+#[derive(Deserialize)]
+pub struct Switch {
+    pub section: String,
+    pub key: String,
+    pub on: bool,
+}
+
+/// Turns mods on or off from the game's next start.
+pub fn enable(data: &Path, switches: &[Switch]) -> Result<(), String> {
     let path = cfg_path(data);
     let text = match fs::read_to_string(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Cannot read {}: {e}", path.display())),
         r => r.unwrap_or_default(),
     };
+    let mut out = text;
+    for Switch { section, key, on } in switches {
+        let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        let values = SECTIONS.iter().find(|(s, ..)| s == section).filter(|_| plain);
+        let (_, yes, no) = values.ok_or_else(|| format!("No mod {key}."))?;
+        out = with(&out, section, key, if *on { yes } else { no });
+    }
     fs::create_dir_all(data).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("cfg.launcher");
-    fs::write(&tmp, with(&text, section, key, if on { yes } else { no })).map_err(|e| e.to_string())?;
+    fs::write(&tmp, out).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
@@ -156,6 +182,23 @@ mod tests {
     }
 
     #[test]
+    fn the_touch_mods_are_one_group() {
+        let json = JSON.replace(
+            r#"{"section": "touch""#,
+            r#"{"section": "mods", "key": "touch", "title": "Touch UI", "on": false},
+               {"section": "touch", "key": "party", "title": "Party", "on": false},
+               {"section": "touch""#,
+        );
+        // the group, then its two parts
+        let on = |cfg: &str| merge(&json, cfg).unwrap()[2..].iter().map(|m| m.on).collect::<Vec<_>>();
+        assert_eq!(on(""), [false, false, false]);
+        assert_eq!(on("[touch]\nchat=1\n"), [true, false, true], "a file from before the group");
+        assert_eq!(on("[touch]\nchat=1\n[mods]\ntouch=off\n"), [false, false, true]);
+        assert_eq!(on("[touch]\nchat=0\n[mods]\ntouch=on\n"), [true, true, true]);
+        assert_eq!(on("[touch]\nchat=1\n[mods]\ntouch=on\n"), [true, false, true]);
+    }
+
+    #[test]
     fn a_change_keeps_the_rest() {
         assert_eq!(with("", "mods", "mapbox", "off"), "[mods]\nmapbox=off\n");
         let text = "[mapbox]\non=1\n\n[mods]\ntimers=off\n\n[touch]\nchat=1\n";
@@ -169,11 +212,12 @@ mod tests {
     #[test]
     fn only_a_mods_own_switch_is_written() {
         let dir = std::env::temp_dir().join(format!("xi-mods-test-{}", std::process::id()));
-        enable(&dir, "touch", "chat", true).unwrap();
-        enable(&dir, "mods", "mapbox", false).unwrap();
+        let set = |section: &str, key: &str, on| Switch { section: section.into(), key: key.into(), on };
+        enable(&dir, &[set("touch", "chat", true), set("mods", "mapbox", false)]).unwrap();
         assert_eq!(fs::read_to_string(cfg_path(&dir)).unwrap(), "[touch]\nchat=1\n\n[mods]\nmapbox=off\n");
-        assert!(enable(&dir, "minimap", "shown", false).is_err());
-        assert!(enable(&dir, "mods", "a=b\n[x]", true).is_err());
+        assert!(enable(&dir, &[set("minimap", "shown", false)]).is_err());
+        assert!(enable(&dir, &[set("mods", "timers", false), set("mods", "a=b\n[x]", true)]).is_err());
+        assert!(!fs::read_to_string(cfg_path(&dir)).unwrap().contains("timers"), "all or nothing");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

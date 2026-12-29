@@ -507,6 +507,10 @@ void contents(int mod, const Size &z)
 	blend(BLEND_INV_SRC_ALPHA);
 }
 
+const int WINDOWS = 16;
+struct mod_rect g_rects[WINDOWS]; /* the windows up, for mods_keep_out */
+int g_nrects;
+
 void window(int mod)
 {
 	const ImGuiWindowFlags flags =
@@ -524,9 +528,14 @@ void window(int mod)
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
 	if (ImGui::Begin(id, NULL, flags)) {
-		g_dl = ImGui::GetWindowDrawList();
+		/* the touch UI draws over ImGui's windows, so go over it */
+		g_dl = mods_wants_draw() ? ImGui::GetForegroundDrawList() :
+					   ImGui::GetWindowDrawList();
 		g_at = ImGui::GetWindowPos();
 		contents(mod, z);
+		if (g_nrects < WINDOWS)
+			g_rects[g_nrects++] = { g_at.x, g_at.y, z.w * U,
+						z.h * U };
 	}
 	ImGui::End();
 	ImGui::PopStyleVar(2);
@@ -544,7 +553,9 @@ void modwin_draw(void)
 	U = ImGui::GetIO().DisplaySize.y / h;
 	load_menu();
 	load_theme();
+	g_nrects = 0;
 	for (int i = 0; i < xi_nmods; ++i)
 		if (mods_settings_shown(i))
 			window(i);
+	mods_keep_out(g_rects, g_nrects);
 }

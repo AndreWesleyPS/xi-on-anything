@@ -113,8 +113,15 @@ closes the window.
 
 The desktop launcher has the same switches: Addons > Mods. It reads the list
 from `host64 --features`, so it always matches the client it runs. It also
-lists the touch mods of Config > Mods (`[touch]` in `mods.cfg`). They are for
-every account, and cannot be changed there while a game runs.
+lists the parts of the touch UI. The switches are for every account, and cannot
+be changed there while a game runs.
+
+### Touch UI
+
+The touch controls and menus (`host/mods`) are one mod, `touch`, off by
+default. Its settings window has a switch for each part, `[touch] <part>=1|0`
+in `mods.cfg`. Turning the mod on brings the parts that are picked, or all of
+them when none is. Turning the last part off turns the mod off.
 
 ## Game sites
 

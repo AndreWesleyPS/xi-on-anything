@@ -245,18 +245,6 @@ const struct mod *mods_at(int i)
 	return NULL;
 }
 
-int mods_on(int i)
-{
-	(void)i;
-	return 0;
-}
-
-void mods_set_on(int i, int on)
-{
-	(void)i;
-	(void)on;
-}
-
 int mods_blocks(int block)
 {
 	(void)block;
