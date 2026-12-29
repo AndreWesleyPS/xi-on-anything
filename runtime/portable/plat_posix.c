@@ -79,6 +79,10 @@
 #include "plat.h"
 #include "runtime.h"
 
+#if PLAT_MANY_GAMES
+#include <sys/file.h>
+#endif
+
 const char plat_path_sep = '/';
 
 /* The browser: the game install and host64's files are the local server's (httpfs_web.c), read only;
@@ -2651,6 +2655,16 @@ int plat_file_flush(PlatFile *f)
 	return WF_CALL(fsync(f->fd)) == 0;
 #else
 	return fsync(f->fd) == 0;
+#endif
+}
+
+int plat_file_lock(PlatFile *f)
+{
+#if PLAT_MANY_GAMES
+	return flock(f->fd, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+#else
+	(void)f;
+	return 1;
 #endif
 }
 

@@ -31,6 +31,9 @@ windows, text and images over the game's frame.
   system's own CJK fonts, the player's language first, then from a small Noto Sans CJK the host
   carries. To use another font, put one in `fonts/` in the data folder as `cjk.ttf`, `cjk.otf` or
   `cjk.ttc`. Text must be UTF-8: convert the game's Shift-JIS first.
+- **Several games at once**: Windower's ipc messages reach the player's other games on the same
+  computer, so `send` works between them. `xi.game.peers()` lists the characters in those games
+  ([Multi-box](multibox.md)).
 - **Native plugins** (Ashita and Windower DLLs) don't run: they're 32-bit Windows code. Some have
   native ports as mods ([mods.md](mods.md)): Windower's Timers is `mods/timers`, so addons that
   send `timers create` and `timers delete` work.

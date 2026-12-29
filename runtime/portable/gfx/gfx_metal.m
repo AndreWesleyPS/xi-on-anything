@@ -54,6 +54,7 @@
 
 #include "../cachedir.h"
 #include "../gfx.h"
+#include "../recfile.h"
 #include "gfx_fx.h"
 #include "gfx_key.h"
 #include "gfx_msl.h"
@@ -2021,11 +2022,7 @@ static void record_job(const PipeJob *j)
 	if (j->nps)
 		memcpy(w, j->ps, 4u * j->nps);
 	dispatch_async(g_pipe_file_queue, ^{
-		FILE *f = fopen(g_pipe_cache, "ab");
-		if (f) {
-			fwrite(rec, 1, n, f);
-			fclose(f);
-		}
+		recfile_append(g_pipe_cache, rec, n);
 		free(rec);
 	});
 }
@@ -2073,34 +2070,26 @@ static void queue_job(const PipeKey *k, const uint32_t *vs, uint32_t nvs,
 static void prewarm_pipelines(void)
 {
 	char path[900];
-	if (!cache_dir(path, sizeof path))
+	struct pipe_rec r;
+	size_t size, at = 0;
+	uint32_t n = 0;
+
+	if (!cache_dir(path, sizeof(path)))
 		return;
-	snprintf(g_pipe_cache, sizeof g_pipe_cache, "%s/pipelines.v1", path);
-	FILE *f = fopen(g_pipe_cache, "rb");
-	if (!f)
-		return;
-	uint32_t n = 0, hdr[2];
-	while (fread(hdr, 4, 2, f) == 2 && hdr[0] == PIPE_MAGIC &&
-	       hdr[1] == sizeof(PipeKey)) {
+	snprintf(g_pipe_cache, sizeof(g_pipe_cache), "%s/pipelines.v1", path);
+	uint8_t *recs = recfile_load(g_pipe_cache, pipe_rec_size, &size);
+
+	while (pipe_rec_next(recs, size, &at, PIPE_MAGIC, sizeof(PipeKey),
+			     &r)) {
 		PipeKey k;
-		uint32_t nvs = 0, nps = 0, *vs = NULL, *ps = NULL;
-		int ok = fread(&k, sizeof k, 1, f) == 1 &&
-			 fread(&nvs, 4, 1, f) == 1 && nvs <= 65536;
-		if (ok && nvs)
-			vs = (uint32_t *)malloc(4u * nvs),
-			ok = fread(vs, 4, nvs, f) == nvs;
-		ok = ok && fread(&nps, 4, 1, f) == 1 && nps <= 65536;
-		if (ok && nps)
-			ps = (uint32_t *)malloc(4u * nps),
-			ok = fread(ps, 4, nps, f) == nps;
-		if (ok)
-			queue_job(&k, vs, nvs, ps, nps, 0), n++;
-		free(vs);
-		free(ps);
-		if (!ok)
-			break;
+
+		memcpy(&k, r.key, sizeof(k));
+		queue_job(&k, r.vs, r.nvs, r.ps, r.nps, 0);
+		n++;
 	}
-	fclose(f);
+	free(recs);
+	if (!n)
+		return;
 	fprintf(stderr,
 		"[recomp] gfx: building %u pipelines from %s in the background\n",
 		n, g_pipe_cache);
@@ -7491,20 +7480,30 @@ static void scene_pipe_start(ScenePipe *e, MTLRenderPipelineDescriptor *pd,
 
 #define SCENE_PIPE_MAGIC 0x314E4353u /* "SCN1" */
 
+struct scene_rec {
+	uint32_t magic, kind;
+	uint64_t key;
+};
+
+static size_t scene_rec_size(const uint8_t *p, size_t n)
+{
+	struct scene_rec r;
+
+	if (n < sizeof(r))
+		return 0;
+	memcpy(&r, p, sizeof(r));
+	return r.magic == SCENE_PIPE_MAGIC ? sizeof(r) : 0;
+}
+
 /* Add a key to the file, to be built at the next start-up. */
 static void scene_pipe_record(uint32_t kind, uint64_t key)
 {
 	if (!g_scene_pipe_file[0] || scene_pipe_sync())
 		return;
 	dispatch_async(g_pipe_file_queue, ^{
-		FILE *f = fopen(g_scene_pipe_file, "ab");
-		uint32_t h[2] = { SCENE_PIPE_MAGIC, kind };
+		struct scene_rec rec = { SCENE_PIPE_MAGIC, kind, key };
 
-		if (!f)
-			return;
-		fwrite(h, 4, 2, f);
-		fwrite(&key, 8, 1, f);
-		fclose(f);
+		recfile_append(g_scene_pipe_file, &rec, sizeof(rec));
 	});
 }
 
@@ -7517,25 +7516,26 @@ static id<MTLRenderPipelineState> chars_pipe(uint64_t key, int record);
 static void scene_pipes_prewarm(void)
 {
 	char path[900];
-	uint32_t h[2], n = 0;
-	uint64_t key;
-	FILE *f;
+	struct scene_rec r;
+	uint32_t n = 0;
+	size_t size;
 
 	if (scene_pipe_sync() || !cache_dir(path, sizeof path))
 		return;
 	snprintf(g_scene_pipe_file, sizeof g_scene_pipe_file,
 		 "%s/scene_pipelines.v1", path);
-	f = fopen(g_scene_pipe_file, "rb");
-	if (!f)
+	uint8_t *recs = recfile_load(g_scene_pipe_file, scene_rec_size, &size);
+
+	if (!recs)
 		return;
-	while (fread(h, 4, 2, f) == 2 && h[0] == SCENE_PIPE_MAGIC &&
-	       h[1] <= 1 && fread(&key, 8, 1, f) == 1) {
-		if (h[1] == 0 && world_init())
-			world_pipe(key, 0), n++;
-		else if (h[1] == 1 && chars_init())
-			chars_pipe(key, 0), n++;
+	for (size_t at = 0; at < size; at += sizeof(r)) {
+		memcpy(&r, recs + at, sizeof(r));
+		if (r.kind == 0 && world_init())
+			world_pipe(r.key, 0), n++;
+		else if (r.kind == 1 && chars_init())
+			chars_pipe(r.key, 0), n++;
 	}
-	fclose(f);
+	free(recs);
 	fprintf(stderr,
 		"[recomp] gfx: building %u scene renderer pipelines in the background\n",
 		n);
