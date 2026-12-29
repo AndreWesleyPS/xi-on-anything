@@ -2,7 +2,6 @@
 
 #include <stddef.h>
 
-#include "../../generated/build.h"
 #include "../../runtime/guest.h"
 #include "../../runtime/runtime.h"
 #include "sites.h"

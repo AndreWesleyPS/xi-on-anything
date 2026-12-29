@@ -214,6 +214,8 @@ def host(t, embed=False, split=False):
         objs += t.compile(pol_sources, 'pol', base + pol_flags + build_posix.POL_CFLAGS)
     ours = base + inc + pol_flags + ['-I', 'host/addons', '-DIMGUI_USER_CONFIG="imconfig_xi.h"']
     sources = build_posix.PORTABLE + build_posix.HOST_SOURCES + build_posix.ADDON_SOURCES
+    # one window for several games is for the Mac (docs/wall.md)
+    sources = [s for s in sources if s not in build_posix.WALL_SOURCES]
     # split: the sources that name a game build's addresses (build.h) are compiled on the phone with the
     # player's build's build.h (game_kit), as Android's are (build_android.py --split-game)
     device = [s for s in sources if split and build_posix.names_build(s)]
