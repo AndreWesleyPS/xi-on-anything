@@ -46,6 +46,14 @@ static struct XiPadIn classic(uint32_t buttons)
 	return in;
 }
 
+static struct XiPadIn with_nunchuk(uint32_t buttons)
+{
+	struct XiPadIn in = remote(buttons);
+
+	in.nunchuk = 1;
+	return in;
+}
+
 static void buttons(void)
 {
 	struct XiPadState s;
@@ -123,6 +131,117 @@ static void buttons(void)
 	in.connected = 0;
 	in.buttons = XI_WM_HOME;
 	CHECK(!xi_pad_home(&in));
+}
+
+/* The Remote with a Nunchuk: two layers, Z held for the second. */
+static void nunchuk(void)
+{
+	struct XiPadState s;
+	struct XiPadOut o;
+	struct XiPadIn in;
+
+	memset(&s, 0, sizeof(s));
+	static const struct {
+		uint32_t wii, first, second;
+	} MAP[] = {
+		{ XI_WM_A, BIT(SOUTH), 0 },
+		{ XI_WM_B, BIT(EAST), 0 },
+		{ XI_WM_PLUS, BIT(WEST), BIT(START) },
+		{ XI_WM_MINUS, BIT(NORTH), BIT(BACK) },
+		{ XI_WM_1, BIT(LEFT_STICK), BIT(LEFT_SHOULDER) },
+		{ XI_WM_2, BIT(RIGHT_STICK), BIT(RIGHT_SHOULDER) },
+		{ XI_WM_UP, BIT(DPAD_UP), BIT(DPAD_UP) },
+		{ XI_WM_DOWN, BIT(DPAD_DOWN), BIT(DPAD_DOWN) },
+		{ XI_WM_LEFT, BIT(DPAD_LEFT), BIT(DPAD_LEFT) },
+		{ XI_WM_RIGHT, BIT(DPAD_RIGHT), BIT(DPAD_RIGHT) },
+		{ XI_WM_HOME, BIT(GUIDE), BIT(GUIDE) },
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(MAP); ++i) {
+		in = with_nunchuk(MAP[i].wii);
+		xi_pad_map(&s, &in, &V43, &o);
+		CHECK(o.buttons == MAP[i].first && !o.left && !o.right &&
+		      !o.wheel);
+		in = with_nunchuk(0);
+		xi_pad_map(&s, &in, &V43, &o);
+		CHECK(!o.buttons);
+		in = with_nunchuk(XI_NC_Z);
+		xi_pad_map(&s, &in, &V43, &o);
+		CHECK(!o.buttons && !o.left && !o.right);
+		in = with_nunchuk(XI_NC_Z | MAP[i].wii);
+		xi_pad_map(&s, &in, &V43, &o);
+		CHECK(o.buttons == MAP[i].second && !o.wheel &&
+		      o.left == (MAP[i].wii == XI_WM_A) &&
+		      o.right == (MAP[i].wii == XI_WM_B));
+		in = with_nunchuk(0);
+		xi_pad_map(&s, &in, &V43, &o);
+	}
+
+	/* Z let go first: A is still the mouse's until it is let go too */
+	in = with_nunchuk(XI_NC_Z | XI_WM_A);
+	xi_pad_map(&s, &in, &V43, &o);
+	in = with_nunchuk(XI_WM_A);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.left && !o.buttons);
+	in = with_nunchuk(0);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(!o.left && !o.buttons);
+	/* and A held as Z comes stays a confirm */
+	in = with_nunchuk(XI_WM_A);
+	xi_pad_map(&s, &in, &V43, &o);
+	in = with_nunchuk(XI_WM_A | XI_NC_Z);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(!o.left && o.buttons == BIT(SOUTH));
+
+	/* C the first macro palette, with Z the second */
+	in = with_nunchuk(0);
+	xi_pad_map(&s, &in, &V43, &o);
+	in = with_nunchuk(XI_NC_C);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] == 32767 &&
+	      !o.axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] && !o.buttons);
+	in = with_nunchuk(XI_NC_Z);
+	xi_pad_map(&s, &in, &V43, &o);
+	in = with_nunchuk(XI_NC_Z | XI_NC_C | XI_WM_LEFT);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] == 32767 &&
+	      !o.axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] &&
+	      o.buttons == BIT(DPAD_LEFT));
+
+	/* the stick walks, and with Z turns the camera; near its middle none */
+	in = with_nunchuk(0);
+	in.lang = 90;
+	in.lmag = 1;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.axes[SDL_GAMEPAD_AXIS_LEFTX] == 32767 &&
+	      !o.axes[SDL_GAMEPAD_AXIS_RIGHTX]);
+	in.buttons = XI_NC_Z;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.axes[SDL_GAMEPAD_AXIS_RIGHTX] == 32767 &&
+	      !o.axes[SDL_GAMEPAD_AXIS_LEFTX]);
+	in.buttons = 0;
+	in.lmag = 0.12f;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(!o.axes[SDL_GAMEPAD_AXIS_LEFTX]);
+
+	/* the pointer moves the cursor only while Z is held */
+	in = with_nunchuk(0);
+	in.ir_valid = 1;
+	in.ir_x = 320;
+	in.ir_y = 240;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(!o.move);
+	in.buttons = XI_NC_Z;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.move && o.mx == 320 && o.my == 240);
+
+	/* pulled out while Z and A are held: the Remote alone again */
+	in = with_nunchuk(XI_NC_Z | XI_WM_A);
+	xi_pad_map(&s, &in, &V43, &o);
+	in = remote(XI_WM_A);
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.left && !o.buttons);
+	in = with_nunchuk(XI_WM_HOME);
+	CHECK(xi_pad_home(&in));
 }
 
 static void sticks(void)
@@ -562,6 +681,7 @@ int main(int argc, char **argv)
 		return got == want ? 0 : 1;
 	}
 	buttons();
+	nunchuk();
 	sticks();
 	pointer();
 	pillarbox();

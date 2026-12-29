@@ -1,6 +1,6 @@
 /*
  * The Wii's controllers as the SDL gamepad and mouse the game reads. A pure
- * mapping from one reading of Wii Remote 1 (and a Classic Controller on it)
+ * mapping from one reading of Wii Remote 1 (and what is plugged into it)
  * to the gamepad and the mouse, plus what it keeps between readings. No
  * libogc calls: pads_wii.c reads WPAD and sdl_wii.c hands the result on.
  *
@@ -13,6 +13,12 @@
  * tremor, so the game's own moves of the cursor stay. A is the left button,
  * B the right, + and - the wheel and the D-pad the gamepad's D-pad. HOME
  * held on any controller is the way out (main_wii.c).
+ *
+ * With a Nunchuk, the Remote is a gamepad too. It has too few buttons, so
+ * holding Z gives most of them a second use. The stick walks, A confirms and
+ * B cancels. While Z is held, the stick turns the camera and the Remote is
+ * the mouse. The pointer is off without Z, or the cursor would wander over
+ * the menus as the player walks.
  */
 #pragma once
 
@@ -51,6 +57,11 @@ enum {
 #define XI_CC_L (0x2000u << 16)
 #define XI_CC_DOWN (0x4000u << 16)
 #define XI_CC_RIGHT (0x8000u << 16)
+/* A Nunchuk's, in the same bits as the Classic Controller's. */
+#define XI_NC_Z (0x0001u << 16)
+#define XI_NC_C (0x0002u << 16)
+/* A Nunchuk's stick rests less surely in its middle than a Classic's. */
+#define XI_NC_REST 0.15f
 
 /* The pointer's units (WPAD_SetVRes) and a hand's tremor in them. */
 #define XI_PAD_IR_W 640.0f
@@ -61,6 +72,8 @@ struct XiPadIn {
 	int connected;
 	/* A Classic Controller is on it: buttons' high half and the sticks. */
 	int classic;
+	/* A Nunchuk is: its Z and C, and its stick as the left one. */
+	int nunchuk;
 	uint32_t buttons;
 	/* The sticks as wiiuse gives them: degrees clockwise from up, 0..1. */
 	float lang, lmag;
@@ -99,6 +112,8 @@ struct XiPadOut {
 
 struct XiPadState {
 	uint32_t buttons;
+	/* Those pressed while Z was held: they keep that layer until let go. */
+	uint32_t second;
 	int ir_was;
 	/* Where the pointer last moved the cursor, in XI_PAD_IR units. */
 	float ax, ay;
@@ -128,13 +143,56 @@ static inline int xi_pad_home(const struct XiPadIn *in)
 				 (in->classic && (in->buttons & XI_CC_HOME)));
 }
 
+/* The Remote with a Nunchuk. b: the buttons, down: those just pressed. */
+static inline void xi_pad_nunchuk(struct XiPadState *s,
+				  const struct XiPadIn *in, uint32_t b,
+				  uint32_t down, struct XiPadOut *out)
+{
+	static const struct {
+		uint32_t bit;
+		int8_t first, second; /* SDL's buttons, or -1 */
+	} MAP[6] = {
+		{ XI_WM_A, SDL_GAMEPAD_BUTTON_SOUTH, -1 },
+		{ XI_WM_B, SDL_GAMEPAD_BUTTON_EAST, -1 },
+		{ XI_WM_PLUS, SDL_GAMEPAD_BUTTON_WEST,
+		  SDL_GAMEPAD_BUTTON_START },
+		{ XI_WM_MINUS, SDL_GAMEPAD_BUTTON_NORTH,
+		  SDL_GAMEPAD_BUTTON_BACK },
+		{ XI_WM_1, SDL_GAMEPAD_BUTTON_LEFT_STICK,
+		  SDL_GAMEPAD_BUTTON_LEFT_SHOULDER },
+		{ XI_WM_2, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+		  SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER },
+	};
+	const int z = (b & XI_NC_Z) != 0;
+
+	s->second = (s->second & b) | (z ? down : 0u);
+	for (unsigned int i = 0; i < 6u; ++i) {
+		const int to = s->second & MAP[i].bit ? MAP[i].second :
+							MAP[i].first;
+		if ((b & MAP[i].bit) && to >= 0)
+			out->buttons |= 1u << to;
+	}
+	out->left = (s->second & XI_WM_A) != 0;
+	out->right = (s->second & XI_WM_B) != 0;
+	if (b & XI_NC_C)
+		out->axes[s->second & XI_NC_C ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER :
+						SDL_GAMEPAD_AXIS_LEFT_TRIGGER] =
+			32767;
+	if (in->lmag > XI_NC_REST)
+		xi_pad_stick(in->lang, in->lmag,
+			     &out->axes[z ? SDL_GAMEPAD_AXIS_RIGHTX :
+					    SDL_GAMEPAD_AXIS_LEFTX],
+			     &out->axes[z ? SDL_GAMEPAD_AXIS_RIGHTY :
+					    SDL_GAMEPAD_AXIS_LEFTY]);
+}
+
 /* One reading mapped. s carries what the next needs. */
 static inline void xi_pad_map(struct XiPadState *s, const struct XiPadIn *in,
 			      const struct XiPadView *v, struct XiPadOut *out)
 {
 	memset(out, 0, sizeof(*out));
 	if (!in->connected) {
-		s->buttons = 0;
+		s->buttons = s->second = 0;
 		s->ir_was = 0;
 		return;
 	}
@@ -142,7 +200,13 @@ static inline void xi_pad_map(struct XiPadState *s, const struct XiPadIn *in,
 	uint32_t b = in->buttons, was = s->buttons, o = 0;
 
 	if (!in->classic)
-		b &= 0xFFFFu;
+		b &= in->nunchuk ? 0xFFFFu | XI_NC_Z | XI_NC_C : 0xFFFFu;
+	/* The Classic's names for a Nunchuk's bits must not see them. */
+	const uint32_t all = b, down = b & ~was;
+
+	if (in->nunchuk)
+		b &= XI_WM_UP | XI_WM_DOWN | XI_WM_LEFT | XI_WM_RIGHT |
+		     XI_WM_HOME;
 #define MAP(bit, sdl)                     \
 	do {                              \
 		if (b & (bit))            \
@@ -186,8 +250,9 @@ static inline void xi_pad_map(struct XiPadState *s, const struct XiPadIn *in,
 	float px = v->pic_w > 0.0f ?
 			   (in->ir_x - v->pic_x) * XI_PAD_IR_W / v->pic_w :
 			   in->ir_x;
-	int on = in->ir_valid && px >= 0.0f && in->ir_y >= 0.0f &&
-		 px < XI_PAD_IR_W && in->ir_y < XI_PAD_IR_H;
+	int on = in->ir_valid && (!in->nunchuk || (all & XI_NC_Z)) &&
+		 px >= 0.0f && in->ir_y >= 0.0f && px < XI_PAD_IR_W &&
+		 in->ir_y < XI_PAD_IR_H;
 	if (on) {
 		float dx = in->ir_x - s->ax, dy = in->ir_y - s->ay;
 
@@ -201,13 +266,15 @@ static inline void xi_pad_map(struct XiPadState *s, const struct XiPadIn *in,
 		}
 	}
 	s->ir_was = on;
+	s->buttons = all;
+	if (in->nunchuk) {
+		xi_pad_nunchuk(s, in, all, down, out);
+		return;
+	}
 	out->left = (b & XI_WM_A) != 0;
 	out->right = (b & XI_WM_B) != 0;
-	uint32_t down = b & ~was;
-
 	out->wheel =
 		((down & XI_WM_PLUS) ? 1 : 0) - ((down & XI_WM_MINUS) ? 1 : 0);
-	s->buttons = b;
 }
 
 /*

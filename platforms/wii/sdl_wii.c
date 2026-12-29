@@ -989,7 +989,7 @@ static int pads_wanted(void)
 
 		on = !(e && e[0] == '0');
 		rt_log("[wii] controls: %s; the picture %s, the client %dx480\n",
-		       on ? "Wii Remote 1 and its Classic Controller" : "none",
+		       on ? "Wii Remote 1 and what is plugged into it" : "none",
 		       xi_wii_wide()	  ? "16:9" :
 		       xi_wii_pillarbox() ? "4:3, pillarboxed" :
 					    "4:3",
@@ -1016,9 +1016,10 @@ static void pad_store(const struct XiPadIn *in, const struct XiPadOut *out)
 			      0, 0);
 		rt_log("[wii] controls: Wii Remote 1 %s%s\n",
 		       out->connected ? "connected" : "gone",
-		       out->connected && in->classic ?
-			       ", a Classic Controller on it" :
-			       "");
+		       !out->connected ? "" :
+		       in->classic     ? ", a Classic Controller on it" :
+		       in->nunchuk     ? ", a Nunchuk on it" :
+					 "");
 	}
 	for (int i = 0; changed && i < 32; ++i) {
 		uint32_t down = out->buttons >> i & 1u;
@@ -1068,6 +1069,7 @@ static void pad_poll(void)
 		rt_log("[padlog] Remote 1 %s, buttons %08x, pointer %s (%.0f, %.0f), left stick %.2f -> the game: buttons %08x, cursor %s (%.0f, %.0f), mouse %s, left stick %d,%d\n",
 		       !in.connected ? "none" :
 		       in.classic    ? "with its Classic Controller" :
+		       in.nunchuk    ? "with its Nunchuk" :
 				       "alone",
 		       in.buttons, in.ir_valid ? "on the TV" : "off",
 		       (double)in.ir_x, (double)in.ir_y, (double)in.lmag,

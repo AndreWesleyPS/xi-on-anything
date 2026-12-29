@@ -299,7 +299,8 @@ static int g_ptr, g_px, g_py;
 
 /*
  * Every Wii Remote's buttons and its Classic Controller's, held pointing at
- * the TV, and the first pointer on the screen.
+ * the TV, the stick of what is plugged in, and the first pointer on the
+ * screen.
  */
 uint32_t xl_poll(void)
 {
@@ -317,10 +318,13 @@ uint32_t xl_poll(void)
 		if (!d || d->err != WPAD_ERR_NONE)
 			continue;
 		int classic = d->exp.type == WPAD_EXP_CLASSIC;
+		const joystick_t *js = classic ? &d->exp.classic.ljs :
+				       d->exp.type == WPAD_EXP_NUNCHUK ?
+						 &d->exp.nunchuk.js :
+						 NULL;
 
-		held |= xi_l_buttons(d->btns_h, classic,
-				     classic ? d->exp.classic.ljs.ang : 0.0f,
-				     classic ? d->exp.classic.ljs.mag : 0.0f);
+		held |= xi_l_buttons(d->btns_h, classic, js ? js->ang : 0.0f,
+				     js ? js->mag : 0.0f);
 		if (!g_ptr && d->ir.valid) {
 			/* The pointer spans 640 units; the canvas is wider. */
 			g_ptr = 1;

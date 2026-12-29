@@ -396,7 +396,7 @@ uint32_t xi_l_buttons(uint32_t w, int classic, float lang, float lmag)
 	for (size_t i = 0; i < ARRAY_SIZE(map); ++i)
 		if (w & map[i].bit)
 			out |= map[i].to;
-	if (classic && lmag > 0.5f) {
+	if (lmag > 0.5f) {
 		float a = lang < 0 ? lang + 360.0f : lang;
 
 		out |= a >= 315.0f || a < 45.0f ? XI_LI_UP :
