@@ -63,6 +63,7 @@ const faceUrl = (file) => `${ART}portraits/faces/${encodeURIComponent(file)}`;
 let cfg = null;
 let selected = null; // account id
 let phase = "select"; // select | otp | busy | ready
+const playing = new Set(); // ids of the accounts in the game: several can play at once
 let otpFor = "login"; // what the one-time password is for: login | play
 let readyLine = "";
 let gameDefaults = null;
@@ -231,7 +232,7 @@ async function renderPivots(a) {
 function render() {
   const a = account();
   renderPivots(a);
-  const signed = phase === "ready";
+  const signed = phase === "ready" || (!!a && playing.has(a.id));
   setWall(wallUrl(a && (a.wallpaper_image || defaultWall(a))));
 
   // title row
@@ -324,7 +325,7 @@ const COG_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.2a2.8
 function renderList(a) {
   const list = $("#acct-list");
   // a click only moves the band: the rows are rebuilt when an account itself changed
-  const sig = cfg.accounts.map((x) => [x.id, label(x), x.portrait, kindName(x)].join("|")).join("\n");
+  const sig = cfg.accounts.map((x) => [x.id, label(x), x.portrait, kindName(x), playing.has(x.id)].join("|")).join("\n");
   const same = list.dataset.sig === sig;
   list.dataset.sig = sig;
   if (same) for (const r of list.children) r.classList.toggle("on", r.dataset.id === selected);
@@ -345,6 +346,12 @@ function renderList(a) {
     r.querySelector("b").textContent = label(x);
     r.querySelector("b").translate = false;
     r.querySelector("small").textContent = kindName(x) || sub(x);
+    if (playing.has(x.id)) {
+      const on = document.createElement("span");
+      on.className = "acct-playing";
+      on.textContent = "Playing";
+      r.append(on);
+    }
     r.addEventListener("click", () => {
       if (phase !== "select") return;
       for (const o of list.children) o.classList.toggle("on", o === r);
@@ -356,7 +363,7 @@ function renderList(a) {
     });
     // a double click or Enter signs in
     const signIn = () => {
-      if (phase !== "select") return;
+      if (phase !== "select" || playing.has(x.id)) return;
       if (x.id !== selected) pick(x.id);
       $("#acct-signin").click();
     };
@@ -380,7 +387,7 @@ function renderList(a) {
     list.append(r);
   }
   $("#acct-add").hidden = false;
-  $("#acct-signin").hidden = !a || phase !== "select";
+  $("#acct-signin").hidden = !a || phase !== "select" || playing.has(a.id);
   $("#acct-edit-btn").hidden = !a || phase !== "select";
   nameAndKind($("#dlg-sub"), a, " · ");
   nameAndKind($("#otp-sub"), a, " · ");
@@ -418,6 +425,7 @@ function renderStatus(a) {
   let text = "";
   if (!a) text = "No account";
   else if (phase === "busy") text = $("#busy-title").textContent;
+  else if (playing.has(a.id)) text = "Playing";
   else if (phase === "ready") text = "Signed in · " + (isProv(a) ? hook("statusText", a, PROV.label) : a.server);
   else text = isProv(a) ? hook("statusText", a, PROV.label) : a.server || "No server";
   dot.className = "dot " + (phase === "busy" ? "dot-warn" : "dot-ok");
@@ -465,8 +473,13 @@ window.addEventListener("focus", () => {
   refreshInstall(account());
 });
 
+// The provider lets its session go, unless one of its accounts is in the game on it
+function leave() {
+  if (!cfg.accounts.some((x) => isProv(x) && playing.has(x.id))) notify("leave");
+}
+
 async function pick(id) {
-  if (phase === "ready" && id !== selected) notify("leave"); // another account: its session goes
+  if (phase === "ready" && id !== selected) leave(); // another account: its session goes
   if (id !== selected) replay($(".who"), "swap");
   selected = id;
   phase = "select";
@@ -643,7 +656,7 @@ $("#otp-cancel").addEventListener("click", () => {
 
 $("#play").addEventListener("click", () => (account().otp_required ? startOtp("play") : play("")));
 $("#sign-out").addEventListener("click", () => {
-  notify("leave");
+  leave();
   phase = "select";
   setError("");
   render();
@@ -652,8 +665,11 @@ $("#first-account").addEventListener("click", () => openEdit(null));
 
 // progress from the Rust side: the version check, an update, the sign-in, the game
 listen("game-state", ({ payload }) => {
-  const a = account();
+  // the provider's own reports name no account: they are the one starting, which is selected
+  const id = payload.account_id ?? selected;
+  const a = cfg.accounts.find((x) => x.id === id);
   if (!a) return;
+  const played = playing.has(id);
   if (payload.state === "updating") {
     if (phase !== "busy") return; // a last report after the update ended
     // an update in progress keeps its bars; only the line under them changes
@@ -665,15 +681,19 @@ listen("game-state", ({ payload }) => {
   } else if (payload.state === "installing") {
     if (phase !== "busy") busy("Installing the client", payload.message); // the bars follow install-progress
   } else if (payload.state === "running") {
-    busy(payload.message, "The launcher steps aside while the game runs");
-  } else if (payload.state === "exited") {
+    playing.add(id);
     phase = "select";
+    render();
+  } else if (payload.state === "exited") {
+    playing.delete(id);
+    if (!played) phase = "select"; // else the home screen may be on another account
     readyLine = payload.message;
     render();
     refreshInstall(a); // Play may have rebuilt the client
   } else if (payload.state === "error") {
-    phase = "ready";
-    setError(payload.message);
+    playing.delete(id);
+    if (!played) phase = "ready";
+    setError(cfg.accounts.length > 1 ? `${label(a)}: ${payload.message}` : payload.message);
     render();
   }
 });
@@ -752,7 +772,7 @@ document.addEventListener("keydown", (e) => {
 // saved without it).
 async function deleteAccount(id) {
   const a = cfg.accounts.find((x) => x.id === id);
-  if (!a) return;
+  if (!a || playing.has(id)) return;
   const sure = await dialog.ask(t(`Delete ${label(a)}? Its stored passwords go too.`), { title: t("Delete account"), kind: "warning", okLabel: t("Delete"), cancelLabel: t("Cancel") });
   if (!sure) return;
   cfg.accounts = cfg.accounts.filter((x) => x.id !== id);
@@ -772,6 +792,13 @@ async function moveAccount(id, by) {
   render();
 }
 
+async function closeGame(id) {
+  const a = cfg.accounts.find((x) => x.id === id);
+  if (!a) return;
+  const sure = await dialog.ask(t(`Close ${label(a)}'s game now? The character stays in the world for a while, as after a lost connection.`), { title: t("Close the game"), kind: "warning", okLabel: t("Close"), cancelLabel: t("Cancel") });
+  if (sure) invoke("stop", { accountId: id });
+}
+
 // The cog on an account row: the same actions as the right-click menu, in the themed list.
 function openAcctActions(id, anchor) {
   if (id !== selected) pick(id);
@@ -782,11 +809,12 @@ function openAcctActions(id, anchor) {
     document.querySelector(`.acct-row[data-id="${id}"]`)?.focus({ preventScroll: false });
   };
   window.openMenu(anchor, [
+    ...(playing.has(id) ? [{ text: "Close the game", run: () => closeGame(id) }] : []),
     { text: "Edit account", run: () => openEdit(id) },
     { text: "Change portrait", run: () => openPortrait() },
     { text: "Move up", disabled: i <= 0, run: () => move(-1) },
     { text: "Move down", disabled: i >= last, run: () => move(1) },
-    { text: "Delete account", danger: true, run: () => deleteAccount(id) },
+    { text: "Delete account", danger: true, disabled: playing.has(id), run: () => deleteAccount(id) },
   ]);
 }
 
@@ -797,6 +825,8 @@ function openAcctMenu(id, x, y) {
   menuFor = id;
   const m = $("#acct-menu");
   const i = cfg.accounts.findIndex((a) => a.id === id);
+  m.querySelector('[data-op="close"]').hidden = !playing.has(id);
+  m.querySelector('[data-op="delete"]').disabled = playing.has(id);
   m.querySelector('[data-op="earlier"]').disabled = i <= 0;
   m.querySelector('[data-op="later"]').disabled = i >= cfg.accounts.length - 1;
   setShown(m, true);
@@ -815,7 +845,8 @@ $("#acct-menu").addEventListener("click", (e) => {
   const id = menuFor;
   if (!op || !id) return;
   closeAcctMenu();
-  if (op === "edit") openEdit(id);
+  if (op === "close") closeGame(id);
+  else if (op === "edit") openEdit(id);
   else if (op === "portrait") openPortrait(); // the menu selected its card
   else if (op === "earlier") moveAccount(id, -1);
   else if (op === "later") moveAccount(id, 1);
@@ -1518,13 +1549,13 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
   walls = [DEFAULT_WALL, ...files.filter((f) => f !== DEFAULT_WALL)].map(wallInfo).sort((x, y) => x.order - y.order);
   portraitGroups = await invoke("portrait_groups");
   await PROV.ready;
-  if (await invoke("is_running")) busy("FINAL FANTASY XI is running…");
+  for (const id of await invoke("playing")) playing.add(id);
   const first = cfg.accounts.some((a) => a.id === cfg.last_account) ? cfg.last_account : cfg.accounts[0]?.id ?? null;
   if (first) await pick(first);
   else render();
   // a session the provider still holds (the window was reloaded): back to signed in
   const held = await PROV.hooks.heldSession?.();
-  if (held && cfg.accounts.some((x) => x.id === held.account_id) && phase === "select") {
+  if (held && cfg.accounts.some((x) => x.id === held.account_id) && !playing.size && phase === "select") {
     await pick(held.account_id);
     phase = "ready";
     readyLine = "Signed in · " + (held.line || "");

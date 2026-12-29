@@ -39,7 +39,8 @@ window.xi = {
   // the launcher's own state, read-only for the provider
   accounts: () => cfg?.accounts ?? [],
   selected: () => (typeof account === "function" ? account() : null),
-  phase: () => phase,
+  // an account in the game keeps its session, so it counts as signed in
+  phase: () => (typeof playing !== "undefined" && playing.has(selected) && phase === "select" ? "ready" : phase),
   // saves one account the provider changed (a portrait it took from the server, say)
   async saveAccount(a) {
     const i = cfg.accounts.findIndex((x) => x.id === a.id);

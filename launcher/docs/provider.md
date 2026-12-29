@@ -88,7 +88,7 @@ All take and return JSON. `account` is the whole account object
 | `game.update` | `{game_path, server}` | `{version}`. Brings the install up to date. Emits `update-progress` events (the shape the window already shows) while it works. |
 | `game.version_file` | `{dir}` | The version string held in a folder of version files, or `null`. Phone builds read a phone's copy this way. |
 | `game.changed_since` | `{game_path, since}` | `[[relative_path, size], ...]`: the files that changed after version `since`. Phone sync uses it. |
-| `play.begin` | `{account, secrets}` | `null`. Runs first: sign in, update the install. Emits `state` events (see Events) for the status line. |
+| `play.begin` | `{account, secrets, check_only}` | `null`. Runs first: sign in, update the install. With `check_only` it fails instead of updating: another game may be playing from the same files. Emits `state` events (see Events) for the status line. |
 | `play.prepare` | `{account, host_version, mobile}` | `{args: [..], env: {..}, stdin: bool}`: host64's extra arguments and environment, after the client is ready. `stdin: true` gives host64 a stdin pipe for `play.line` replies. |
 | `play.line` | `{account_id, line}` | `{reply}` or `null`. One host64 output line; a `reply` is written to host64's stdin. |
 | `play.exited` | `{account, code}` | `null`. |
@@ -98,6 +98,17 @@ All take and return JSON. `account` is the whole account object
 
 `play.line` carries every stdout line. The provider ignores the ones it
 does not own.
+
+## Several games
+
+The launcher can run a game for each account. A provider holds one session,
+so only one of its accounts plays at a time, beside any number of
+LandSandBoat ones. While it plays, the launcher keeps that session:
+
+- No `signin` for another account, no `leave()` and no quitting.
+- None of the `lsb.*` hooks. The launcher signs those accounts in itself.
+
+`play.begin` and `play.prepare` never run for two accounts at once.
 
 ## Extending LandSandBoat accounts
 

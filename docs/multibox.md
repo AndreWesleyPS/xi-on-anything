@@ -5,8 +5,11 @@ between games on one computer: macOS, Windows, Linux and Steam Deck.
 
 ## Playing
 
-Start each account from its card in the launcher. Each gets its own window.
-In any of them, `/multibox` (or `/mb`) does this:
+Start each account from the launcher's list. Each gets its own window. A
+PlayOnline account plays beside private server ones, but not beside another
+PlayOnline account.
+
+In any window, `/multibox` (or `/mb`) does this:
 
 | Command | What it does |
 | --- | --- |

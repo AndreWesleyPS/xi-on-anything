@@ -159,6 +159,20 @@ fn stamp(host: &Path) -> Option<serde_json::Value> {
 pub fn host_version(host: &Path) -> Option<String> {
     stamp(host).and_then(|s| s.get("version")?.as_str().map(str::to_string))
 }
+
+/// The first client version whose host64 takes the account's own addons.cfg (--addons-cfg). An older
+/// one reads the shared file only, so the account's is copied there and back.
+pub const ADDONS_CFG_FROM: &str = "0.2.81";
+
+/// Whether the client at `host` takes --addons-cfg, by its stamp.
+pub fn takes_addons_cfg(host: &Path) -> bool {
+    let numbers = |v: &str| v.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    match (host_version(host).as_deref().and_then(numbers), numbers(ADDONS_CFG_FROM)) {
+        (Some(built), Some(from)) => built >= from,
+        _ => false,
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub struct Status {
     /// the client the launcher would run, and whether it carries it

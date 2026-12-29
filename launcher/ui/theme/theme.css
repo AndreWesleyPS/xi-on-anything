@@ -355,6 +355,9 @@ body[data-view="addons"] #home, body[data-view="settings"] #home, body[data-view
 .acct-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .acct-text b { font-size: 16px; }
 .acct-text small { font-size: 12px; color: var(--dim); }
+.acct-playing { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.acct-playing::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #3f9b52; }
+.acct-playing + .acct-cog { margin-left: 0; }
 .acct-foot { display: flex; gap: 10px; padding-top: 12px; }
 .acct-foot .button[hidden] { display: none; }
 #acct-signin { margin-left: auto; }
