@@ -29,6 +29,7 @@ mod selfupdate;
 mod serverfiles;
 #[cfg(any(target_os = "linux", test))]
 mod steamart;
+mod wall;
 
 use config::LauncherConfig;
 use game::{LaunchRequest, Paths, Running};
@@ -1097,6 +1098,38 @@ fn stop(running: State<Arc<Running>>, account_id: String) {
     game::stop(&running, &account_id);
 }
 
+/// Whether an account's games can show in one window (wall.rs).
+#[tauri::command]
+async fn wall_supported(app: AppHandle, account_id: String) -> Result<bool, String> {
+    let cfg = config::load(&config_dir(&app)?);
+    let account = find_account(&cfg, &account_id)?;
+    let paths = paths(&app, &cfg)?;
+    tauri::async_runtime::spawn_blocking(move || game::can_share_window(&cfg, &paths, &account)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn wall_state(running: State<Arc<Running>>) -> wall::State {
+    wall::state(&running)
+}
+
+/// Opens the shared window again for the games that are running.
+#[tauri::command]
+fn wall_open(app: AppHandle, running: State<Arc<Running>>) -> Result<(), String> {
+    wall::reopen(&app, &running)
+}
+
+/// A game started again from the shared window did not start: its tile offers Restart again.
+#[tauri::command]
+fn wall_failed(running: State<Arc<Running>>, account_id: String) {
+    running.wall.failed(&account_id);
+}
+
+/// Brings the launcher forward, for a password, a code or an error.
+#[tauri::command]
+fn show_launcher(app: AppHandle) {
+    game::show_window(&app, true);
+}
+
 /// What a build for an iPhone or iPad needs, and the devices this Mac knows (phone.rs).
 #[tauri::command]
 async fn phone_status() -> Result<phone::Status, String> {
@@ -1449,6 +1482,11 @@ pub fn run() {
             portrait_groups,
             stop,
             playing,
+            wall_supported,
+            wall_state,
+            wall_open,
+            wall_failed,
+            show_launcher,
             provider_call,
             provider_manifest,
             addons_catalog,

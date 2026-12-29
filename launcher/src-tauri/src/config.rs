@@ -278,6 +278,9 @@ pub struct LauncherConfig {
     pub gfx: String,
     /// The game's text and the launcher's own (ui/i18n.js): "en" or "ja"; empty: English.
     pub language: String,
+    /// Show the games of several accounts in one window (wall.rs), where the client can.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub one_window: bool,
     pub accounts: Vec<Account>,
     /// The game's copies on this device (the phone's Game tab); the desktop keeps none
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -61,6 +61,11 @@
 
     <div id="acct-panel" class="acct-panel">
       <div id="acct-list" class="acct-list"></div>
+      <!-- several games in one window (wall.rs) -->
+      <div id="one-window" class="one-window" hidden>
+        <label title="Games you start from now on share a window. Click a game there to play it."><input type="checkbox" id="one-window-on"> Show all games in one window</label>
+        <button type="button" id="one-window-open" class="button" hidden>Open the window</button>
+      </div>
       <div id="welcome-language" hidden>Language<span class="pick"></span></div>
       <div id="acct-foot" class="acct-foot">
         <button type="button" id="acct-add" class="button" title="Add an account" aria-label="Add an account">Add an account</button>

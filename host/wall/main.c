@@ -3,11 +3,16 @@
  * own (docs/wall.md). macOS only so far.
  *
  *	wall [--name NAME] [--restart PROGRAM] [--layout grid|big]
- *	     [--size WxH] [--key ACTION=KEYS]... [--commands] [--background]
+ *	     [--size WxH] [--key ACTION=KEYS]... [--launcher] [--commands]
+ *	     [--background]
  *
  * Games started with FFXI_WALL=NAME:<key> show up in it. One of them is
  * active and gets the keyboard and the mouse. PROGRAM is run with a tile's
  * key to start its game again.
+ *
+ * --launcher is how the launcher runs it (launcher/src-tauri/src/wall.rs). The
+ * wall writes "restart KEY" to standard output and reads commands from standard
+ * input, which closes when the launcher quits. It ends with its last tile.
  *
  * --commands reads test commands from standard input (command()).
  * --background opens no window: "save" still draws one.
@@ -104,6 +109,10 @@ static float g_mx, g_my; /* pixels */
 static uint8_t g_swallowed[SDL_SCANCODE_COUNT];
 static uint32_t g_serial;
 static const char *g_restart;
+static int g_launched; /* --launcher */
+static int g_launcher; /* and it is still there */
+static int g_commands;
+static int g_used; /* a game has been here */
 static char g_save[1024];
 static int g_width = 1600, g_height = 900;
 
@@ -230,15 +239,24 @@ static void remove_tile(int i)
 		step(1);
 }
 
+static int can_restart(void)
+{
+	return g_launcher || g_restart;
+}
+
 static void start_again(struct tile *t)
 {
 	char *args[3] = { (char *)g_restart, t->key, NULL };
 	pid_t pid;
 
-	if (!g_restart)
+	if (!can_restart())
 		return;
 	t->state = STARTING;
 	t->since = now_ns();
+	if (g_launcher) {
+		printf("restart %s\n", t->key);
+		return;
+	}
 	if (posix_spawn(&pid, g_restart, NULL, NULL, args, *_NSGetEnviron())) {
 		fprintf(stderr, "[wall] cannot run %s\n", g_restart);
 		t->state = CRASHED;
@@ -322,6 +340,7 @@ static void hello(int i, const struct wall_msg *m)
 	t->since = now_ns();
 	t->shown = 0;
 	t->was_active = 0;
+	g_used = 1;
 	printf("[wall] %s joined\n", t->key);
 	/* sorting moves tiles: find the active and the big one again */
 	for (int k = 0; k < g_ntiles; ++k)
@@ -593,7 +612,7 @@ static void on_text(const char *s)
 static void press_button(struct tile *t, int which)
 {
 	if (t->state == CRASHED) {
-		if (which == 0 && g_restart)
+		if (which == 0 && can_restart())
 			start_again(t);
 		else
 			remove_tile((int)(t - g_tiles));
@@ -601,7 +620,7 @@ static void press_button(struct tile *t, int which)
 		if (which == 0) {
 			t->quiet_until = now_ns() + PATIENCE_NS;
 		} else {
-			t->restart = g_restart != NULL;
+			t->restart = can_restart();
 			kill(t->pid, SIGKILL);
 		}
 	}
@@ -779,12 +798,13 @@ static void draw_tile(struct tile *t, int active, float s)
 
 	if (t->state == CRASHED) {
 		middle_text(t, "This game crashed.", 17 * s, y);
-		buttons(t, g_restart ? "Restart" : "Close",
-			g_restart ? "Close" : NULL, s, y + 30 * s);
+		buttons(t, can_restart() ? "Restart" : "Close",
+			can_restart() ? "Close" : NULL, s, y + 30 * s);
 	} else {
 		middle_text(t, "This game is not responding.", 17 * s, y);
-		buttons(t, "Wait", g_restart ? "Force restart" : "Force quit",
-			s, y + 30 * s);
+		buttons(t, "Wait",
+			can_restart() ? "Force restart" : "Force quit", s,
+			y + 30 * s);
 	}
 }
 
@@ -906,7 +926,20 @@ static void print_state(void)
 	printf("\n");
 }
 
+static struct tile *by_key(const char *key)
+{
+	for (int i = 0; i < g_ntiles; ++i)
+		if (g_tiles[i].state != NEW && !strcmp(g_tiles[i].key, key))
+			return &g_tiles[i];
+	return NULL;
+}
+
 /*
+ * The launcher's:
+ *	closing KEY	it is about to stop this game: that is no crash
+ *	failed KEY	the game it was asked for does not come
+ *	idle		it runs no game: end if there is nothing to show
+ * For tests:
  *	tap KEYS | down KEYS | up KEYS	such as ctrl+tab
  *	text WORDS
  *	move X Y | press X Y | release X Y	pixels, left button
@@ -917,11 +950,23 @@ static void command(const char *line)
 	char what[16] = "";
 	int used = 0;
 	float x = 0, y = 0;
+	struct tile *t;
 
 	if (sscanf(line, "%15s%n", what, &used) != 1)
 		return;
 	line += used + (line[used] == ' ');
-	if (!strcmp(what, "tap")) {
+	if (!strcmp(what, "closing")) {
+		t = by_key(line);
+		if (t)
+			t->bye = 1;
+	} else if (!strcmp(what, "failed")) {
+		t = by_key(line);
+		if (t && t->state == STARTING)
+			t->state = CRASHED;
+	} else if (!strcmp(what, "idle")) {
+		if (!g_ntiles)
+			g_running = 0;
+	} else if (!strcmp(what, "tap")) {
 		fake_key(line, 1, 1);
 	} else if (!strcmp(what, "down")) {
 		fake_key(line, 1, 0);
@@ -957,6 +1002,8 @@ static void read_commands(void)
 
 	if (got > 0)
 		n += (size_t)got;
+	else if (!got)
+		g_commands = g_launcher = 0;
 	buf[n] = 0;
 	while ((nl = strchr(buf, '\n'))) {
 		*nl = 0;
@@ -988,18 +1035,18 @@ static int usage(void)
 		"options: wall [--name NAME] [--restart PROGRAM]\n"
 		"            [--layout grid|big] [--size WxH]\n"
 		"            [--key next|previous|layout|game=KEYS]...\n"
-		"            [--commands] [--background]\n");
+		"            [--launcher] [--commands] [--background]\n");
 	return 2;
 }
 
 /* Sleeps until something happens, or a frame's time without a window. */
-static void rest(int listener, int commands)
+static void rest(int listener)
 {
 	struct pollfd p[TILES + 2];
 	nfds_t n = 0;
 
 	p[n++] = (struct pollfd){ listener, POLLIN, 0 };
-	if (commands)
+	if (g_commands)
 		p[n++] = (struct pollfd){ STDIN_FILENO, POLLIN, 0 };
 	for (int i = 0; i < g_ntiles; ++i)
 		if (g_tiles[i].fd >= 0)
@@ -1010,13 +1057,17 @@ static void rest(int listener, int commands)
 int main(int argc, char **argv)
 {
 	const char *name = "main";
-	int commands = 0, background = 0, listener;
+	int background = 0, listener;
 
 	for (int i = 1; i < argc; ++i) {
 		const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
 
 		if (!strcmp(a, "--commands")) {
-			commands = 1;
+			g_commands = 1;
+			continue;
+		}
+		if (!strcmp(a, "--launcher")) {
+			g_commands = g_launcher = g_launched = 1;
 			continue;
 		}
 		if (!strcmp(a, "--background")) {
@@ -1040,6 +1091,7 @@ int main(int argc, char **argv)
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	signal(SIGCHLD, SIG_IGN); /* the programs --restart runs */
+	signal(SIGPIPE, SIG_IGN); /* the launcher may quit first */
 	if (background)
 		SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1065,7 +1117,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "[wall] cannot open the wall %s\n", name);
 		return 1;
 	}
-	if (commands)
+	if (g_commands)
 		fcntl(STDIN_FILENO, F_SETFL,
 		      fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
 	printf("[wall] ready\n");
@@ -1078,10 +1130,12 @@ int main(int argc, char **argv)
 
 		while (SDL_PollEvent(&e))
 			on_event(&e);
-		if (commands)
+		if (g_commands)
 			read_commands();
 		accept_games(listener);
 		read_games();
+		if (g_launched && g_used && !g_ntiles)
+			g_running = 0;
 		view_surfaces();
 		take_pictures();
 		if (seen) {
@@ -1096,7 +1150,7 @@ int main(int argc, char **argv)
 				drawn = now_ns();
 				draw();
 			}
-			rest(listener, commands);
+			rest(listener);
 		}
 	}
 	for (int i = 0; i < g_ntiles; ++i) {

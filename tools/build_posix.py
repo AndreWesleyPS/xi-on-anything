@@ -985,6 +985,10 @@ def app(game, a):
     os.makedirs(res)
     exe = os.path.join(macos, APP_NAME)
     shutil.copy(os.path.join(ROOT, 'build', 'host64'), exe)
+    # one window for several games, which the launcher starts (docs/wall.md)
+    wall()
+    wall_exe = os.path.join(macos, 'wall')
+    shutil.copy(os.path.join(ROOT, 'build', 'wall'), wall_exe)
     shutil.copy(os.path.join(ROOT, 'assets', 'ffxi.reg'), res)
     shutil.copy(os.path.join(ROOT, 'platforms', 'macos', 'icon.icns'), res)
     shutil.copy(os.path.join(ROOT, 'build', 'runtime.json'), res)  # the launcher's rebuild check
@@ -1028,7 +1032,9 @@ def app(game, a):
     with open(os.path.join(contents, 'Info.plist'), 'w') as f:
         f.write(APP_INFO_PLIST.replace('@NAME@', APP_NAME).replace('@VERSION@', buildinfo.runtime()['version'])
                 .replace('@EXTRA@', extra))
-    libs = bundle_dylibs(exe, os.path.join(contents, 'Frameworks'))
+    frameworks = os.path.join(contents, 'Frameworks')
+    bundle_dylibs(wall_exe, frameworks)
+    libs = bundle_dylibs(exe, frameworks)
     identity = signing_identity(a.sign_identity)
     run(['codesign', '--force', '--deep', '--sign', identity, bundle])
     if identity == '-':

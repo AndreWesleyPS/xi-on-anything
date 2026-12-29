@@ -104,7 +104,8 @@ reach the others at their next start.
 
 ## One window for all games
 
-On a Mac the wall shows every game in one window: see [wall.md](wall.md).
+On a Mac, tick **Show all games in one window** in the launcher: see
+[wall.md](wall.md).
 
 ## Tests
 
