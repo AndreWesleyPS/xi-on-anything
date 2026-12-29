@@ -870,6 +870,7 @@ static void ps2_frame(Guest *g)
 	pe_fx_frame();
 	pe_opens_frame();
 	resfree_frame();
+	model_drop_frame();
 	if (ps2load_wanted())
 		ps2load_frame();
 	pe_log(g_pe_now_ms);
@@ -889,6 +890,7 @@ static void setup_ps2_engine(void)
 	pe_fxfilter_setup();
 	pe_onesun_setup();
 	resfree_setup();
+	model_drop_setup();
 #if defined(HAVE_PS2ENG_FRAME)
 	if (g_pe_any || resfree_wanted() || ps2load_wanted())
 		RT_HOOK(ps2_frame, RT_ORDER_NORMAL, ps2_frame);

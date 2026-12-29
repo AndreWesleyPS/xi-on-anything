@@ -447,6 +447,7 @@ static uint32_t res_block_size(uint32_t res)
 }
 #endif
 
+#include "mapmodel.inc"
 /* Free a resource at its last release (the resfree lever). */
 #include "resfree.inc"
 #include "ps2load.inc"
@@ -609,6 +610,8 @@ static void heap_log_line(const char *why)
 	res_census(rc, sizeof(rc));
 	heap_put(line, sizeof(line), &o, "%s", rc);
 	resfree_log(rf, sizeof(rf));
+	heap_put(line, sizeof(line), &o, "%s", rf);
+	model_drop_log(rf, sizeof(rf));
 	heap_put(line, sizeof(line), &o, "%s", rf);
 	heap_put(line, sizeof(line), &o,
 		 " largest asked (KB) 0/1 %u/%u 2/3 %u/%u 4 %u;",
