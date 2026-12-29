@@ -4,6 +4,7 @@
   "description": "The game's map in a box over the world, not across the whole screen.",
   "version": "1.0",
   "platforms": ["*"],
+  "default": "off",
   "needs": {
     "sites": [
       "wraps.map_image", "wraps.map_limits", "wraps.map_close",

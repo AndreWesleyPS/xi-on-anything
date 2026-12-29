@@ -8,7 +8,7 @@
 #include "../../runtime/portable/savefile.h"
 
 #define CFG_MAX 512
-#define ROWS_MAX 32
+#define ROWS_MAX 64
 
 struct cfg_entry {
 	char section[48];
@@ -190,7 +190,12 @@ static int g_nrows;
 
 int config_row_add(const struct config_row *r)
 {
-	if (g_nrows == ROWS_MAX || r->nopt < 2 || r->nopt > 5)
+	int slider = !r->nopt && r->hi > r->lo;
+
+	for (int i = 0; i < g_nrows; ++i)
+		if (g_rows[i] == r)
+			return 0;
+	if (g_nrows == ROWS_MAX || (!slider && (r->nopt < 2 || r->nopt > 5)))
 		return -1;
 	g_rows[g_nrows++] = r;
 	return 0;

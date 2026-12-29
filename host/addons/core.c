@@ -1209,6 +1209,7 @@ void addons_frame(void)
 		xi_frame_draw("present");
 		draw_run(w, h);
 		xi_gui_mods();
+		xi_gui_mod_settings();
 		xi_gui_gamepad();
 		xi_gui_end();
 		xi_frame_draw("postrender");

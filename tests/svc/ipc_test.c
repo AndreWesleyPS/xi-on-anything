@@ -9,6 +9,11 @@
 #include "../../host/svc/ipc.h"
 #include "proc.h"
 
+void rt_log(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
 #define BURST 20000
 #define BIG IPC_MESSAGE_MAX
 

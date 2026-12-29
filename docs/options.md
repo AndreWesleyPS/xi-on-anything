@@ -1,9 +1,9 @@
 # Options catalog
 
 Every setting the client has, grouped by what it changes rather than where it lives. In game, the
-player-facing ones are under **Config › Advanced** (`host/modern.c`), in ten pages: Display,
-Graphics, Shadows, Lighting, Atmosphere, Water, Interface, HUD, Gamepad and Addons. HUD is there only
-with a mod that fills it. The tree is at the end.
+player-facing ones are under **Config › Advanced** (`host/modern.c`), in nine pages: Display,
+Graphics, Shadows, Lighting, Atmosphere, Water, Interface, Gamepad and Addons. A native mod's settings
+are in a window of its own ([Mods](#mods)). The tree is at the end.
 
 Sources, as the tables abbreviate them:
 
@@ -43,7 +43,6 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | Background (world) resolution | | | | `FFXIBackground` | The world is drawn at the window's size times `render_scale` (below). `FFXI_WORLD_SIZE=<w>x<h>` sets another size; `FFXI_WORLD_SIZE=config` uses the settings file's (2048 / 4096 / 6144 / 8192, next start). Not on the Wii or Switch |
 | Frame rate | Display › [Performance] Frame Rate | | `--fps-divisor`, `--fps-limit` | | 30 (as shipped), 60 (default), 120, 144 or Uncapped (the last three only in game builds with frame sites in `recomp/meta/builds.json`, from `tools/version/frame_sites.py`; in others `--fps-divisor 0` is the game's own uncapped pacing, the world as fast as the frames). 60, 120 and 144 run uncapped held to that rate (60 only in those builds; in others it is the game's own pacing) (`--fps-limit n`; `FFXI_FPS_LIMIT=n` overrides); 30 does too where frames are timed to the display (`FFXI_DISPLAY_PACE`, [running.md](running.md#environment-variables)); uncapped keeps the world at its speed. `FFXI_VSYNC=0` lets it past the display. Behind another app, uncapped is held to 30 (`FFXI_BG_FPS`). The menus before the game keep the pace they have at 30 fps |
 | FPS counter | Display › [Performance] FPS Counter | `fps` | | | 1 shown |
-| Map | Display › [Map] Map | | | | Full Screen / Box; the `mapbox` mod, mods.cfg `[mapbox] on` (and `x`, `y`, `size`). Box puts the map (Main menu › Map) in a square over the world. You walk and turn the camera with it open, your marker follows you, the wheel zooms it, a left drag moves it and M closes it. Shift+drag moves the box and Shift+wheel sizes it, kept at once; the first open in a run says so in the chat log. Only in game builds with the mod's sites (`mods/mapbox/sites.json`); elsewhere the mod is not built and the row is absent |
 | GPU pick (Vulkan) | | | | | `FFXI_GPU` env |
 
 ## 2. Image quality and color
@@ -191,8 +190,6 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 | Hide Unity | Interface › [Menus: Status Pages] Unity | | | Show |
 | Hide Job Points | Interface › [Menus: Status Pages] Job Points | | | Show |
 | Hide Alter Ego Points | Interface › [Menus: Status Pages] Alter Ego Points | | | Show |
-| Item list rows | Interface › [Menus: Item Lists] Rows | | | 10 (10–30); the `itemrows` mod, mods.cfg `[itemrows] rows`. The Items list and the Mog House's inventory and storage lists, from the next time one opens. Only in game builds with the mod's sites (`mods/itemrows/sites.json`); elsewhere the mod is not built and the row is absent |
-| Auto-target | Interface › [Auto-target] Auto-target, Health, Claim, Swipe | | | Enemies After You / Any / Any / On; the `autotarget` mod, mods.cfg `[autotarget] on`, `health`, `claim`, `swipe`. When the game picks a target for you (the target cursor opening, Tab with nothing to cycle to), it takes the nearest enemy after you: engaged, and unclaimed or claimed by your party. One in front of you or the camera comes before one behind. Health: lowest or highest first. Claim: unclaimed (yellow) or claimed (red) first. With none, the game picks as before. Swipe: on a touch screen a quick sideways swipe targets the nearest thing beside the target on screen, in the camera's view; with nothing there the target stays. Chat: `/autotarget on|off`, `health any|lowest|highest`, `claim any|unclaimed|claimed`, and `left|right` (the swipes, for a key bind). Only in game builds with the mod's sites (`mods/autotarget/sites.json`) |
 | Menu buttons without the PC's light rim on their top and left edges, as on the PS2 (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | | fx `fix_button_rims` | 1 PS2; 0 as the PC draws them |
 | High Res Glyphs | Interface › [Text] High Res Glyphs | | | On / Off; modern.cfg `hires_glyphs`, `FFXI_HIRES_GLYPHS=0` for a run. The texture pack's glyph entries: the menu title font (`menu2fon`), the small label font and the nameplate font (`font/font`) as distance fields the shader cuts sharp at any size (Metal, Vulkan; `<hash>_<w>x<h>_sdf.dds`, `_sdfa.dds` premultiplied, made by `tools/make_menu2fon.py --sdf` and `tools/make_font_font.py`), and an 8x title font for the other back ends (`_hr.dds`). Off: the game's own images, or the ordinary pack entries. Takes at once |
 | Font textures | Interface › [Text] Font Textures | | | On / Off; modern.cfg `font_textures`. The bundled texture pack, apart from its High Res Glyphs entries, which have their own row. Off: the game's own images. Takes at once, and at the sign-in screen from the next start |
@@ -200,14 +197,22 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 | Addon scale | Interface › [Addons] Addon Scale | | | 1 (0.5–3), apart from UI Scale; modern.cfg `addon_scale`. Addons draw, place and get the mouse in their own pixels, the back buffer's over this (Windower's UI resolution, Ashita's screen size); the overlay scales them up, ImGui's text made at that size |
 | Command key (macOS, iOS) | Interface › [Keyboard] Command Key | | | Command / Ctrl; modern.cfg `cmd_ctrl`. Ctrl: Command is the game's Ctrl on its side (DirectInput and window messages), and a Ctrl bind of an addon fires with it; the overlay's own text fields keep Command. On macOS the menu bar's Command shortcuts (Hide, Close, Minimize, Settings) are off while it is on, all but Quit (Command-Q) |
 
-### HUD
+### Mods
 
-What mods draw over the game. The page is listed only while a mod with rows on it is on.
+Native mods are switched on Config › Addons, beside the Lua addons, or with `/addon load|unload <mod>`.
+It applies at once. A mod with settings has a Settings button there, which opens its window.
+`/addon settings <mod>` opens and closes it too. The window needs a mouse or touch. Settings are in
+`mods.cfg`, one section for each mod. The switch is `[mods] <mod>=on|off`.
 
-| Rows | Default |
-|---|---|
-| [Minimap] Minimap, Direction, Markers, Standing Still | On / North Up / All / Show; the `minimap` mod (off by default), mods.cfg `[minimap] shown`, `turn`, `dots`, `fade`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. Chat: `/minimap`, and `/minimap zoom\|size\|opacity [n]`, `reset` |
-| [TParty] Party TP, Target HP % | On / On; the `tparty` mod (off by default), mods.cfg `[tparty]` |
+| Mod | Settings | Default |
+|---|---|---|
+| `minimap` (off) | Direction, Markers, Standing Still, Zoom, Size, Opacity | North Up / All / Show / 1 / 0.22 / 1; `turn`, `dots`, `fade`, `zoom`, `size`, `opacity`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. `/minimap` hides it until the next time. Also `/minimap zoom\|size\|opacity [n]`, `reset` |
+| `tparty` (off) | Party TP, Target HP % | On / On |
+| `multibox` | Other Characters, Formation, Follow Distance, Collision, Auto-Party | On / Default / 2 / Off / On; see [multibox.md](multibox.md) |
+| `mapbox` (off) | Size | 0.7; `size`, `x`, `y`. Puts the map (Main menu › Map) in a square over the world. You walk and turn the camera with it open, your marker follows you, the wheel zooms it, a left drag moves it and M closes it. Shift+drag moves the box and Shift+wheel sizes it, kept at once; the first open in a run says so in the chat log. Only in game builds with the mod's sites (`mods/mapbox/sites.json`); elsewhere the mod is not built |
+| `itemrows` | Rows | 10 (10–30); `rows`. The Items list and the Mog House's inventory and storage lists, from the next time one opens. Only in game builds with the mod's sites (`mods/itemrows/sites.json`); elsewhere the mod is not built |
+| `autotarget` | Health, Claim, Swipe | Any / Any / On; `health`, `claim`, `swipe`. When the game picks a target for you (the target cursor opening, Tab with nothing to cycle to), it takes the nearest enemy after you: engaged, and unclaimed or claimed by your party. One in front of you or the camera comes before one behind. Health: lowest or highest first. Claim: unclaimed (yellow) or claimed (red) first. With none, the game picks as before. Swipe: on a touch screen a quick sideways swipe targets the nearest thing beside the target on screen, in the camera's view; with nothing there the target stays. Chat: `/autotarget health any|lowest|highest`, `claim any|unclaimed|claimed`, and `left|right` (the swipes, for a key bind). Only in game builds with the mod's sites (`mods/autotarget/sites.json`) |
+| `timers` | Left, Top | 0.78 / 0.30; `x`, `y`, as parts of the screen |
 
 ### Gamepad
 
@@ -353,8 +358,7 @@ Config
     ├── Display
     │   ├── [Window] ........ Window Mode, Resolution
     │   ├── [Scaling] ....... UI Scale, Interface Shape, Background Resolution
-    │   ├── [Performance] ... Frame Rate, FPS Counter
-    │   └── [Map] ........... Map (the mapbox mod)
+    │   └── [Performance] ... Frame Rate, FPS Counter
     ├── Graphics
     │   ├── [Quality] ....... Overall Quality, Renderer, Anti-Aliasing, Texture Filtering, Sharpening
     │   ├── [Upscaling] ..... Upscaling, Render Scale, Upscale Sharpening
@@ -386,18 +390,13 @@ Config
     │   ├── [Menus: Buttons]  Button Edges
     │   ├── [Text] .......... High Res Glyphs, Font Textures, Vector Status Icons
     │   ├── [Addons] ........ Addon Scale
-    │   ├── [Keyboard] ...... Command Key (macOS, iOS)
-    │   ├── [Menus: Item Lists] Rows (the itemrows mod)
-    │   └── [Auto-target] ... Auto-target, Health, Claim, Swipe (the autotarget mod)
-    ├── HUD (with a mod that fills it)
-    │   ├── [Minimap] ....... Minimap, Direction, Markers, Standing Still (the minimap mod)
-    │   └── [TParty] ........ Party TP, Target HP % (the tparty mod)
+    │   └── [Keyboard] ...... Command Key (macOS, iOS)
     ├── Gamepad (also the game's Gamepad buttons)
     │   ├── [Buttons] ....... Select / Confirm, Cancel, Active Window, Main Menu, Autorun,
     │   │                     Macro Palette (Ctrl), Macro Palette (Alt), Heal / Lock Target,
     │   │                     Change View, Target Nearby NPC, Map, Hide Menus, Logout, Soft Keyboard
     │   └── [Menu Directions] Up, Down, Left, Right
-    └── Addons .............. one row an installed addon (xi, Ashita, Windower)
+    └── Addons .............. one row a native mod or installed addon (xi, Ashita, Windower)
 ```
 
 Set before the game starts, so not in the game's menus: server and sign-in, game data (texture

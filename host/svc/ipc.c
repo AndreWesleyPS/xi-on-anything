@@ -13,6 +13,7 @@
 
 #include "../../runtime/runtime.h" /* rt_monotonic_ns */
 #include "ipc_link.h"
+#include "undo.h"
 
 #define IPC_CHANNELS 16
 #define LINKS_MAX 3
@@ -32,6 +33,14 @@ static int g_nchannels;
 static uint64_t g_self;
 static int g_on[LINKS_MAX]; /* the links that opened */
 
+static void undo(void *channel, void *fn)
+{
+	for (int i = 0; i < g_nchannels; ++i)
+		if (!strcmp(g_channels[i].name, channel) &&
+		    (void *)g_channels[i].fn == fn)
+			g_channels[i].fn = NULL;
+}
+
 int ipc_on(const char *channel, ipc_fn fn)
 {
 	int i;
@@ -45,6 +54,7 @@ int ipc_on(const char *channel, ipc_fn fn)
 	g_channels[i].fn = fn;
 	if (i == g_nchannels)
 		g_nchannels++;
+	undo_add(undo, (void *)channel, (void *)fn);
 	return 0;
 }
 
@@ -140,7 +150,7 @@ void ipc_receive(const uint8_t *msg, size_t size)
 	len = msg[8];
 	from = ipc_get32(msg) | (uint64_t)ipc_get32(msg + 4) << 32;
 	for (i = 0; i < g_nchannels; ++i)
-		if (strlen(g_channels[i].name) == len &&
+		if (g_channels[i].fn && strlen(g_channels[i].name) == len &&
 		    !memcmp(g_channels[i].name, name, len)) {
 			g_channels[i].fn(from, name + len,
 					 size - IPC_WIRE_HEAD - len);

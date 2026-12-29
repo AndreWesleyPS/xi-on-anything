@@ -99,7 +99,9 @@ typedef struct ModernAddons {
 		int i,
 		int on); /* loads or unloads on the next frame, and remembers it */
 	void (*seen)(void); /* the page closed: clears every is_new */
-	int (*restart)(int i); /* NULL, or set takes effect at the next start */
+	/* NULL, or 1 if i has a settings window, and opens it */
+	int (*settings)(int i);
+	void (*open_settings)(int i);
 } ModernAddons;
 
 /*

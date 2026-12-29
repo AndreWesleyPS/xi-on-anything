@@ -62,8 +62,17 @@ int main(void)
 		x += dx;
 	need(x >= 2 * TRAIL_POINTS - 2.5f, "the end of a full trail");
 
+	/* only the newest points stay */
+	trail_clear(&t);
+	for (int i = 0; i < 50; ++i)
+		trail_add(&t, (float)i, 0);
+	trail_trim(&t, 100);
+	need(t.n == 50, "a short trail was cut");
+	trail_trim(&t, 5);
+	need(t.n == 5 && t.x[t.first] == 45, "the wrong points went");
+
 	/* reached or skipped, the walker's heading stays */
-	trail_add(&t, 2 * TRAIL_POINTS - 1, 5);
+	trail_add(&t, 49, 5);
 	trail_skip(&t);
 	need(!t.n && t.dx == 0 && t.dy == 1, "the heading was lost");
 

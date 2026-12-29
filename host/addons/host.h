@@ -179,6 +179,7 @@ void xi_gui_begin(uint32_t w, uint32_t h);
 void xi_gui_end(void);
 /* The Gamepad window (F12, host/modern.c), inside the overlay's frame. */
 void xi_gui_gamepad(void);
+void xi_gui_mod_settings(void);
 void xi_gui_mods(void);
 int xi_gui_in_frame(void);
 /*
@@ -194,6 +195,7 @@ int xi_gui_text(const char *utf8);
 /* A texture from w x h pixels of RGBA (or BGRA), for ImGui; 0 on failure. */
 uint32_t xi_gui_texture_memory(const uint8_t *data, size_t n, int w, int h,
 			       int bgra, int *ow, int *oh);
+void xi_gui_texture_free(uint32_t id);
 /* The game's window gaining (1) or losing (0) focus, or the mouse leaving. */
 void xi_gui_focus(int on);
 void xi_gui_mouse_leave(void);

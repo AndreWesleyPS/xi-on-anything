@@ -19,6 +19,8 @@ struct trail {
 void trail_clear(struct trail *t);
 /* Drops the points, but keeps the heading. */
 void trail_skip(struct trail *t);
+/* Keeps only the newest n points. */
+void trail_trim(struct trail *t, int n);
 /* The walker is at x, y. */
 void trail_add(struct trail *t, float x, float y);
 /*

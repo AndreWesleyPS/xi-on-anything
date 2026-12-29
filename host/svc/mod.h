@@ -4,7 +4,9 @@
  *
  *	int mod_<name>(void);
  *
- * It runs once at setup and returns 0, or -1 if the mod cannot run.
+ * It runs each time the mod is turned on, at the start or later, and returns
+ * 0, or -1 if the mod cannot run. What it adds through the services goes by
+ * itself when the mod is turned off. For the rest, see undo_call().
  */
 #ifndef XI_SVC_MOD_H
 #define XI_SVC_MOD_H
@@ -16,6 +18,7 @@
 #include "claims.h"
 #include "cmd.h"
 #include "config.h"
+#include "contact.h"
 #include "draw.h"
 #include "events.h"
 #include "game.h"
@@ -29,6 +32,7 @@
 #include "panel.h"
 #include "peers.h"
 #include "res.h"
+#include "undo.h"
 #include "xi.h"
 
 #endif
