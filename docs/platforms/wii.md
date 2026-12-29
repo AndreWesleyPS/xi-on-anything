@@ -57,13 +57,23 @@ image exactly, only look right.
 - Your `FINAL FANTASY XI` folder, prepared once (see [Platforms](README.md#common-to-every-build-from-source)).
 - A server: a LandSandBoat server or HorizonXI.
 - To play: a Wii with the Homebrew Channel ([Wii Hacks Guide](https://wii.hacks.guide/)), an SD card
-  (FAT32, with room for the game, about 16 GB), a Wii Remote and ideally a Classic Controller.
+  (FAT32, with room for the game, about 16 GB), a Wii Remote and ideally a Classic Controller or
+  a Nunchuk.
 - To try it without a console: [Dolphin](https://dolphin-emu.org/).
 
 ## 1. The toolchain
 
 The easy way is Docker. `tools/build_wii.py` finds no devkitPro and runs itself in devkitPro's
 image, pinned by digest (`tools/wii_toolchain.py`). Nothing else to install.
+
+Or build the project's own image. It has the exact compiler, the Python packages and the tools the
+tests need, so the translation runs in it too. It holds nothing of the game:
+
+```bash
+tar -c platforms/wii/toolchain tools/wii_lock.py tools/setup_wii_toolchain.py |
+    docker build -t xi-wii -f platforms/wii/toolchain/Dockerfile -
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-wii python3 tools/build_wii.py host
+```
 
 On Linux or WSL2, the setup script installs the pinned toolchain into `~/devkitpro-wii`, without
 Docker or root:
@@ -345,7 +355,8 @@ python3 tools/wii_net_run.py --wii <wii-ip> --loader build/wii/xi-loader.dol \
 ```
 
 Look for `Startup test complete`, `done: exit 0` and the loader's IP.
-If startup stalls, note the last line on the TV. With a resident loader,
+If startup stalls, note which step the loading screen shows. To see the log
+there instead, pass `FFXI_WII_BOOT_TEXT=1` as an argument. With a resident loader,
 XI allows 45 seconds for WiiConnect24, controllers and the initial SD
 mount together. The timer stops before XI writes to the card. It cannot
 recover a stall before video starts or while interrupts stay off.
@@ -567,8 +578,8 @@ rejects and times nothing exactly. Check a fix on a console.
 
 ## Controls
 
-The Wii Remote and its Classic Controller act as the PC client's gamepad and mouse. The game's own
-button map is unchanged.
+The Wii Remote with a Classic Controller or a Nunchuk acts as the PC client's gamepad and mouse. The
+game's own button map is unchanged.
 
 | Classic Controller | The game (PC default map) |
 | --- | --- |
@@ -580,7 +591,7 @@ button map is unchanged.
 | Sticks, D-pad | Move, camera, menu directions |
 | HOME, held 1 s | Back to the loader |
 
-| Wii Remote | Does |
+| Wii Remote alone, or with a Classic Controller | Does |
 | --- | --- |
 | Pointing at the TV | The mouse cursor |
 | A / B | Left / right mouse button |
@@ -589,10 +600,23 @@ button map is unchanged.
 | 1 / 2 | Left / right stick press (Heal or lock target, change view) |
 | HOME, held 1 s | Back to the loader |
 
-There is no keyboard. The game's own soft keyboard (R) is the only way to type. `FFXI_WII_PAD=0`
+With a Nunchuk, hold Z to give every control except the D-pad and HOME a second use:
+
+| Wii Remote and Nunchuk | Does | While holding Z |
+| --- | --- | --- |
+| Stick | Move | Turn the camera |
+| A / B | Confirm / cancel | Left / right mouse button |
+| + / - | Main menu / Active window | Logout menu / Hide menus |
+| C | Macro palette (Ctrl) | Macro palette (Alt) |
+| 1 / 2 | Heal or lock target / Change view | Autorun / Soft keyboard |
+| Pointing at the TV | Nothing | The mouse cursor |
+| D-pad | Menu directions | Menu directions |
+| HOME, held 1 s | Back to the loader | Back to the loader |
+
+There is no keyboard. The game's own soft keyboard is the only way to type. `FFXI_WII_PAD=0`
 turns the controllers off.
 
-A light push of a Classic Controller's stick walks and any more runs, in the direction it is pushed.
+Push the stick lightly to walk, or further to run.
 `FFXI_PAD_RUN=0` gives the game the stick as it is.
 
 ## Speed features and their switches
@@ -692,8 +716,9 @@ Other useful switches: `FFXI_WII_GFX=0` (draw nothing), `FFXI_WII_WIDESCREEN=0|1
 - **No keyboard.** Chat is typed with the game's soft keyboard only.
 - **No GameCube pad or USB keyboard.**
 - **IOS quirks.** A blocking socket call stalls every thread, and an SD write can stall for a long
-  time on a tired card. The way out is bounded at every step and a watchdog finishes it. If the
-  screen shows a row of coloured squares on exit, they mark how far the exit got.
+  time on a tired card. The way out is bounded at every step and a watchdog finishes it. If the game
+  hangs while exiting, set `FFXI_WII_EXIT_MARKS=1`. A row of numbered squares on the TV then shows how
+  far it got.
 - **Dolphin is a crash filter only.** Its timings and some of its pictures differ from a console's.
 - The game's files must be on the card or a USB drive. The Wii does not read them over the network.
 
