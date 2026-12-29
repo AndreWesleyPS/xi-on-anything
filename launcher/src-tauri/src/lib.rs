@@ -468,7 +468,7 @@ fn game_files_defaults() -> GameFilesDefaults {
         game: gamefiles::game_dir(&root).to_string_lossy().into_owned(),
         download_dir: gamefiles::default_download_dir(&root).to_string_lossy().into_owned(),
         root: root.to_string_lossy().into_owned(),
-        download_bytes: gamefiles::PARTS.iter().map(|p| p.size).sum(),
+        download_bytes: gamefiles::DOWNLOAD_BYTES,
         needed_bytes: gamefiles::room_left(cfg!(any(target_os = "android", target_os = "ios")), &partial),
         free_bytes: gamefiles::free_bytes(&root),
         partial,
@@ -866,11 +866,14 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         let (first, step, steps, downloaded) = match from.filter(|f| !f.is_empty()) {
             Some(dir) => {
                 let first = gamefiles::first_volume(std::path::Path::new(&dir))
-                    .ok_or_else(|| format!("No FINAL FANTASY XI installer in {dir} (FFXIFullSetup_US.part1.exe and its parts)."))?;
+                    .ok_or_else(|| format!("No FINAL FANTASY XI installer in {dir} (FFXI_US.p01 or FFXIFullSetup_US.part1.exe, and its parts)."))?;
                 gamefiles::inspect(&first)?;
                 (first, 1, 4, false)
             }
-            None => (gamefiles::download(&gamefiles::default_download_dir(&root), 9, &mut report)?, 6, 9, true),
+            None => {
+                let (first, took) = gamefiles::download(&gamefiles::default_download_dir(&root), 4, &mut report)?;
+                (first, took + 1, took + 4, true)
+            }
         };
         // a phone has no room to keep the downloaded set beside the game: it goes as it is used
         let consume = downloaded && cfg!(any(target_os = "android", target_os = "ios"));
