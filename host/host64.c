@@ -81,10 +81,12 @@
  * gear model ids up to 4095. full: those, plus spell and job-ability ids up
  * to 0xFFF. They need the server's DATs in a --dats overlay.
  *
+ * --language en|ja: the language of the game's text, English by default.
+ *
  * An app bundle's keys set the defaults for --ui-aspect (FFXIUIAspect),
  * --nameplates and --nameplate-scale (FFXINameplates, FFXINameplateScale),
- * --draw-distance (FFXIDrawDistance), --lod (FFXILod) and --cexi
- * (FFXICexi).
+ * --draw-distance (FFXIDrawDistance), --lod (FFXILod), --cexi
+ * (FFXICexi) and --language (FFXILanguage).
  *
  * There are two ways to sign in:
  *  - --session: a session value V the lobby checks. It comes from a launcher
@@ -120,6 +122,7 @@
 #if defined(__linux__) || defined(__APPLE__)
 #define POL_LINK 1 /* --pol-status link */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -140,6 +143,7 @@
 #include "pol_req.h"
 #include "prefpath.h"
 #include "modern.h"
+#include "pad_buttons.h"
 #include "ui/vicons.h"
 #include "cexi.h"
 #include "discord.h"
@@ -148,8 +152,10 @@
 #include "addons/addons.h"
 #include "svc/game.h"
 #include "svc/packets.h"
+#include "svc/res.h"
 #include "svc/svc.h"
 #include "addons/host.h"
+#include "mods/mods.h"
 #if defined(_WIN32) || defined(__SWITCH__) || defined(XI_SAMPLER_POSIX)
 #include "sampler.h"
 #endif
@@ -169,7 +175,9 @@
 #include "vfs.h"
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
+#include "capture.h"
 #include "scene.h"
+#include "zone_dump.h"
 #include "svc/config.h"
 #include "svc/life.h"
 #include "mod_list.h"
@@ -879,14 +887,41 @@ static void pol_link_line(const char *line)
 	plat_atomic_cas32(&g_pol_link_busy, 1, 0);
 }
 
+/*
+ * Hands each line from fd to host_pol_answer until it closes. Not with
+ * fgets: a stdio read that waits keeps its stream locked, and
+ * fflush(NULL) and exit() wait for that lock, so the game could not end.
+ */
+static void pol_req_read(int fd)
+{
+	static char buf[2 * POL_REQ_MAX + 128];
+	size_t have = 0;
+	char *end;
+
+	for (;;) {
+		ssize_t n = read(fd, buf + have, sizeof(buf) - 1 - have);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return;
+		have += (size_t)n;
+		buf[have] = 0;
+		while ((end = memchr(buf, '\n', have))) {
+			*end++ = 0;
+			host_pol_answer(buf);
+			have -= (size_t)(end - buf);
+			memmove(buf, end, have + 1);
+		}
+		if (have == sizeof(buf) - 1)
+			have = 0; /* longer than any answer */
+	}
+}
+
 static void pol_link_reader(void *arg)
 {
-	FILE *f = fdopen(g_pol_link, "r");
-	static char line[2 * POL_REQ_MAX + 128];
-
 	(void)arg;
-	while (f && fgets(line, sizeof(line), f))
-		host_pol_answer(line);
+	pol_req_read(g_pol_link);
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
 		plat_atomic_cas32(&g_pol_req[i].state, 1, 2);
@@ -928,10 +963,14 @@ static int pol_link_open(void)
 static void pol_req_stdio_reader(void *arg)
 {
 	(void)arg;
+#ifdef POL_LINK
+	pol_req_read(STDIN_FILENO);
+#else
 	static char line[2 * POL_REQ_MAX + 128];
 
 	while (fgets(line, sizeof(line), stdin))
 		host_pol_answer(line);
+#endif
 	/* The launcher is gone. Fail what waits now, not at the timeout. */
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
@@ -1619,6 +1658,9 @@ static float fx_peek(const char *key, float def)
 
 #endif
 #if !defined(FFXI_WII) && !defined(__SWITCH__)
+static const char game_key[] =
+	"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+
 /*
  * The world's size. The game draws its 3D into a background of 0003 x
  * 0004 pixels, then copies it onto the window (0001 x 0002). The settings
@@ -1636,8 +1678,6 @@ static float fx_peek(const char *key, float def)
  */
 static void world_size(void)
 {
-	static const char KEY[] =
-		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
 	const char *env = getenv("FFXI_WORLD_SIZE");
 	uint32_t w = 0, h = 0, bw, bh;
 	float scale = 1.0f;
@@ -1648,7 +1688,8 @@ static void world_size(void)
 			"[recomp] world: the settings file's size (FFXI_WORLD_SIZE)\n");
 		return;
 	}
-	if (!reg_get_dword(KEY, "0001", &w) || !reg_get_dword(KEY, "0002", &h))
+	if (!reg_get_dword(game_key, "0001", &w) ||
+	    !reg_get_dword(game_key, "0002", &h))
 		w = h = 0;
 	if (env && *env) {
 		if (sscanf(env, "%ux%u", &bw, &bh) < 2)
@@ -1680,8 +1721,8 @@ static void world_size(void)
 		return;
 	}
 	bw &= ~1u, bh &= ~1u;
-	reg_override_dword(KEY, "0003", bw);
-	reg_override_dword(KEY, "0004", bh);
+	reg_override_dword(game_key, "0003", bw);
+	reg_override_dword(game_key, "0004", bh);
 	fprintf(stderr, "[recomp] world %ux%u for a window of %ux%u (%s)\n", bw,
 		bh, w, h, why);
 }
@@ -1834,14 +1875,43 @@ static void soft_keyboard_off(void)
 		reg_set_string(KEY, "padsin000", out);
 }
 
+/*
+ * A map saved without the buttons the menus need locks a player with only the
+ * touch controls out of Config, so it gets them back.
+ */
+static void pad_buttons_mend(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+	char s[256];
+	int v[PAD_FUNCS], n;
+
+	if (!reg_get_string(KEY, "padsin000", s, sizeof(s)))
+		return;
+	pad_map_read(v, s);
+	n = pad_map_repair(v);
+	if (!n)
+		return;
+	pad_map_write(v, s, sizeof(s));
+	reg_set_string(KEY, "padsin000", s);
+	reg_flush();
+	rt_log("[recomp] gamepad: %d menu buttons had none, set to the default\n",
+	       n);
+}
+
 /* A tap while the player types in the chat line hides or shows the keyboard */
 static SDL_AtomicInt g_chat_taps;
 
 static bool SDLCALL chat_tap(void *unused, SDL_Event *e)
 {
 	(void)unused;
-	if (e->type ==
-	    SDL_EVENT_FINGER_UP) /* the keyboard's own keys are not the game's fingers */
+	/*
+	 * The keyboard's own keys are not the game's fingers, and a finger a
+	 * mod holds (the chat mod's card) is the mod's. Touch's own watch runs
+	 * first, so a mod has taken the finger by its down.
+	 */
+	if (e->type == SDL_EVENT_FINGER_DOWN &&
+	    !mods_pointer_held((int)(e->tfinger.fingerID & 0x7FFFFFFF)))
 		SDL_AddAtomicInt(&g_chat_taps, 1);
 	return true;
 }
@@ -1878,12 +1948,16 @@ static void chat_keyboard(void)
 		/*
 		 * The chat line, at the foot of the game, is the text input
 		 * area. While the keyboard is up, SDL slides the view up just
-		 * enough to keep it above the keyboard, plus 12 points.
+		 * enough to keep it above the keyboard, plus 12 points. The
+		 * chat mod shows what is typed in a card in the top half, so
+		 * there the area is the top and nothing slides.
 		 */
 		SDL_Rect safe, line;
 		if (SDL_GetWindowSafeArea(win, &safe)) {
 			line = (SDL_Rect){ safe.x, safe.y + safe.h - 32, safe.w,
 					   32 + 12 };
+			if (mods_blocks(MOD_BLOCK_CHAT_LOG))
+				line.y = safe.y, line.h = 32;
 			SDL_SetTextInputArea(win, &line, 0);
 		}
 		SDL_PropertiesID p = SDL_CreateProperties();
@@ -2053,6 +2127,25 @@ static void scene_life(void)
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
+#ifdef XI_ZONE_DUMP
+	zone_dump_frame();
+#endif
+}
+#endif
+
+#ifdef USER32_TEXT_INPUT
+/*
+ * In Japanese, text input is on only while the player types, in the game or
+ * in an addon's window. Left on, a Japanese input method would take the
+ * movement keys as text.
+ */
+static void japanese_typing(void)
+{
+	if (user32_sjis_hook)
+		user32_text_input(d3d8_window(),
+				  xi_chat_typing() ||
+					  (g_addons_on &&
+					   xi_gui_wants_keyboard()));
 }
 #endif
 
@@ -2189,6 +2282,9 @@ static const struct {
 #if defined(__EMSCRIPTEN__)
 	{ LIFE_ORDER_LATE, "web", web_life },
 #endif
+#ifdef USER32_TEXT_INPUT
+	{ LIFE_ORDER_LATE, "japanese typing", japanese_typing },
+#endif
 };
 
 #ifndef ARRAY_SIZE
@@ -2290,6 +2386,18 @@ static int bundled_path(const char *argv0, const char *name, char *out,
 			return 1;
 	}
 	return 0;
+}
+
+/* "en" or "ja" (--language, FFXILanguage). Returns 0 for anything else. */
+static int set_language(const char *name)
+{
+	if (!strcmp(name, "en"))
+		gamecore_set_language(GAMECORE_ENGLISH);
+	else if (!strcmp(name, "ja"))
+		gamecore_set_language(GAMECORE_JAPANESE);
+	else
+		return 0;
+	return 1;
 }
 
 static void report_overlay(const char *name, unsigned files)
@@ -2648,7 +2756,7 @@ int main(int argc, char **argv)
                                      * session, a private PlayOnline server the game's hosts go to */
 	int nameplates_given = 0, nameplate_scale_given = 0,
 	    ui_aspect_given = 0, draw_given = 0, fps_given = 0, lod_given = 0;
-	int cexi = CEXI_OFF, cexi_given = 0;
+	int cexi = CEXI_OFF, cexi_given = 0, language_given = 0;
 	float ui_aspect = 0.0f;
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--game"))
@@ -2891,6 +2999,13 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			cexi_given = 1;
+		} else if (!strcmp(argv[i], "--language")) {
+			if (!set_language(argv[i + 1])) {
+				fprintf(stderr,
+					"--language: en (English) or ja (Japanese)\n");
+				return 2;
+			}
+			language_given = 1;
 		} else if (!strcmp(argv[i], "--authport") ||
 			   !strcmp(argv[i], "--dataport") ||
 			   !strcmp(argv[i], "--viewport")) {
@@ -2933,11 +3048,15 @@ int main(int argc, char **argv)
 	if (!cexi_given && app_default("FFXICexi", app_val, sizeof app_val) &&
 	    (cexi = cexi_parse(app_val)) < 0)
 		cexi = CEXI_OFF;
+	if (!language_given &&
+	    app_default("FFXILanguage", app_val, sizeof(app_val)))
+		set_language(app_val);
 	if (!game) {
 		fprintf(stderr,
 			"usage: host64 --game <FINAL FANTASY XI folder> [--reg f.reg]... [--reg-overlay f.reg] [--reg-final f.reg]... [--data-dir folder] "
 			"[--server name] [--session V [--auth block] | --user name [--pass p] [--otp code] [--authport n] "
 			"[--dataport n] [--viewport n] [--trust on|off]] [--loader-version a.b.c] [--dats folder]... [--nameplates fix|off] [--nameplate-scale s] [--draw-distance k] [--lod near|game] [--cexi off|items|full]\n");
+		fprintf(stderr, "       [--language en|ja]\n");
 		return 2;
 	}
 	if (!lsb.password)
@@ -2983,7 +3102,9 @@ int main(int argc, char **argv)
 		/* an app bundle's first-run defaults (appdefaults.h) */
 		su.default_mode = -1, su.default_space = -1;
 		su.user_dir = user_dir;
-		su.textures = bundled_tex[0] ? bundled_tex : NULL;
+		su.textures = bundled_tex[0] && modern_font_textures(data_dir) ?
+				      bundled_tex :
+				      NULL;
 		su.loader_version = lsb.version;
 		if (app_default("FFXIFullscreenSpace", app_val, sizeof app_val))
 			su.default_space = atoi(app_val) != 0;
@@ -3103,6 +3224,7 @@ int main(int argc, char **argv)
 	}
 	gt_init();
 	rt_set_native_handler(thunk_dispatch);
+	capture_init();
 	/*
 	 * The game sees Windows paths. Mount the install (FINAL FANTASY XI and
 	 * the viewer folder, side by side as retail installs them). On Windows
@@ -3194,6 +3316,7 @@ int main(int argc, char **argv)
 	display_fit_start(
 		g_signin_window,
 		data_dir); /* the game's size from the screen, whatever the file says (its UI Scale the player's) */
+	pad_buttons_mend();
 	soft_keyboard_off();
 #elif defined(__SWITCH__)
 #if defined(HEAP_SITES)
@@ -3310,10 +3433,10 @@ int main(int argc, char **argv)
 			if (plat_stat(def, &st))
 				packs[npacks++] = def;
 		}
-		if (bundled_tex[0] && npacks < sizeof packs / sizeof *packs)
-			packs[npacks++] = bundled_tex;
 		for (unsigned i = 0; i < npacks; ++i)
 			d3d8_texture_pack(packs[i]);
+		if (bundled_tex[0])
+			d3d8_texture_pack_own(bundled_tex);
 	}
 	{
 		/*
@@ -3458,6 +3581,15 @@ int main(int argc, char **argv)
 	mapfast_setup();
 #endif
 	frame_setup();
+#ifdef XI_GFX_NULL
+	if (frame_sim.fps) {
+		const char *audio = getenv("FFXI_HEADLESS_AUDIO");
+
+		/* Each playing voice wakes a guest thread every millisecond. */
+		if (!audio || strcmp(audio, "1"))
+			reg_override_dword(game_key, "0007", 0);
+	}
+#endif
 	setup_cull_prime();
 #if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 	setup_ps2_heap();
@@ -3478,6 +3610,11 @@ int main(int argc, char **argv)
 		const char *off = getenv("FFXI_ADDONS");
 
 		svc_init(&ss);
+		if (gamecore_language() == GAMECORE_JAPANESE) {
+			res_set_default_lang(RES_LANG_JA);
+			user32_sjis_hook = res_sjis;
+			user32_unconfirmed_hook = xi_chat_unconfirmed;
+		}
 		if (!off || strcmp(off, "0")) {
 			AddonsSetup as = { fps_field, fps_request };
 

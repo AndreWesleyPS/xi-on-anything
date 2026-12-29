@@ -66,6 +66,17 @@ uint32_t d3d8_capture_result(uint32_t *w, uint32_t *h, uint32_t *format,
 /* Adds a texture pack: <dir>/<hash>_<w>x<h>.dds replacements for the game's textures (see d3d8.c,
  * tools/make_texpack.py). Before the device is created. */
 void d3d8_texture_pack(const char *dir);
+/* The same for XI on Anything's own pack, which Font Textures can leave out. */
+void d3d8_texture_pack_own(const char *dir);
+/*
+ * Font Textures: our own pack's entries, all but the glyph ones that High Res
+ * Glyphs holds. Vector Status Icons: the texture source. Both take at each
+ * texture's next draw.
+ */
+void d3d8_set_font_textures(int on);
+int d3d8_font_textures(void);
+void d3d8_set_vector_icons(int on);
+int d3d8_vector_icons(void);
 /* A texture source: replacements drawn at run time. fn sees the first level of each texture of 64x64
  * or less as the game uploads it (w x h, D3DFORMAT format, rows pitch bytes apart) and returns a
  * malloc'd A8R8G8B8 image *size x *size (a power of two) to draw with instead, or NULL. It is asked
@@ -164,6 +175,12 @@ GfxBuf *d3d8_world_vbuf(uint32_t iface, uint32_t *size);
 GfxBuf *d3d8_world_ibuf(uint32_t iface, uint32_t *size, uint32_t *index_size);
 /* a vertex or index buffer's guest memory (what the game wrote into it), 0 before its first lock */
 uint32_t d3d8_world_vmem(uint32_t iface, uint32_t *size);
+/*
+ * A 2D texture's largest level no wider or taller than max, in guest
+ * memory (its D3D format, size and bytes), or 0. For the zone dump.
+ */
+uint32_t d3d8_world_texmem(uint32_t iface, uint32_t max, uint32_t *format,
+			   uint32_t *width, uint32_t *height, uint32_t *bytes);
 int d3d8_world_begin(uint32_t vp[6], uint32_t game_vp[6]);
 /*
  * With the worker on (FFXI_D3D_WORKER=1), the work after a batch belongs to the
@@ -188,8 +205,13 @@ int d3d8_world_ibuf_info(uint32_t iface, uint32_t *size, uint32_t *index_size);
 int d3d8_world_sampler_front(GfxSampler *out);
 void d3d8_world_sampler_fix(uint32_t iface, GfxSampler *s);
 /* the scene renderer drew the world into the current target with this camera: a scene for the effects (scene.c) */
+/*
+ * zone_fog: the zone's fog start and end, then its color. NULL when only
+ * characters were drawn.
+ */
 void d3d8_world_scene(const float view[16], const float proj[16],
-		      const uint32_t vp[6], uint32_t zone_items);
+		      const uint32_t vp[6], uint32_t zone_items,
+		      const float *zone_fog);
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 
 /*

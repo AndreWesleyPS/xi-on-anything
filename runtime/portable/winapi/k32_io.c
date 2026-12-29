@@ -470,6 +470,38 @@ static void game_file_wait(const char *opened, uint64_t ns, int64_t bytes)
 }
 #endif
 
+/*
+ * FFXI_OPEN_LOG=<file>: every file the guest opens, with the milliseconds
+ * since the first, to tell which DATs a model or a zone reads
+ */
+#ifdef XI_DUMP_TOOLS
+static void log_open(const char *path)
+{
+	static FILE *f;
+	static int checked;
+	static uint64_t start;
+
+	if (!checked) {
+		const char *e = getenv("FFXI_OPEN_LOG");
+
+		checked = 1;
+		f = e && *e ? fopen(e, "w") : NULL;
+		start = rt_monotonic_ns();
+	}
+	if (f) {
+		fprintf(f, "%llu %s\n",
+			(unsigned long long)((rt_monotonic_ns() - start) /
+					     1000000),
+			path);
+		fflush(f);
+	}
+}
+#else
+static inline void log_open(const char *path)
+{
+}
+#endif
+
 static void sh_CreateFileA(Guest *g)
 {
 	char host[1400];
@@ -554,6 +586,7 @@ static void sh_CreateFileA(Guest *g)
 #endif
 	uint32_t h = k_new(K_FILE, f, file_close);
 	gt_set_error(existed ? ERROR_ALREADY_EXISTS : 0);
+	log_open(ARGS(0));
 	RET(h, 7);
 }
 
@@ -567,6 +600,7 @@ static void sh_ReadFile(Guest *g)
 		gt_set_error(ERROR_INVALID_HANDLE);
 		RET(0, 5);
 	}
+	gheap_file_buffer(ARG(1));
 	uint64_t t0 = rt_monotonic_ns();
 
 #ifdef FFXI_WII

@@ -34,6 +34,11 @@ typedef struct ModernSetup {
 /* Reads modern.cfg. The command line wins over it. */
 void modern_init(const ModernSetup *setup);
 /*
+ * Config > Interface > Font Textures, as modern.cfg in data_dir (NULL: the
+ * default folder) has it. The sign-in screen needs it before modern_init.
+ */
+int modern_font_textures(const char *data_dir);
+/*
  * Called from the Present hook on the game's thread. Adds the items and pages
  * to the game's menus once its menu data is loaded, and again if it reloads.
  */
@@ -67,6 +72,8 @@ int xi_config_want(int id);
  * scale. Applied between frames, as when Config > Display picks a size.
  */
 void modern_window_size(int w, int h, int menu_w, int menu_h);
+/* The interface's size, in its own pixels. */
+void modern_menu_size(int *w, int *h);
 /* The UI Scale the player picked, from data_dir's modern.cfg. 0 if none. */
 float modern_saved_ui_scale(const char *data_dir);
 
@@ -107,6 +114,14 @@ void modern_set_addons(const ModernAddons *ops);
  * sign-in screen).
  */
 void modern_open_gamepad(void);
+int modern_gamepad_open(void); /* nonzero while it is up */
+/*
+ * Config > Shadows (58) as the player set it. The host holds the game's
+ * value at Off while the sun's shadows draw; a set while held is kept for
+ * when it lets go. -1 before there is a Config. Game thread.
+ */
+int modern_shadows(void);
+void modern_set_shadows(int v);
 
 /*
  * Tests' hold on Config's rows (/menu). modern_menu_set sets the first row
@@ -127,7 +142,8 @@ void modern_pad_window_frame(void); /* each frame it is up, before drawing */
 /*
  * Row i, from 0. Returns its label, or NULL past the last row. kind is 0 for a
  * heading, 1 for a game function (its button), 2 for a stick axis (the
- * controller's own, host/padmap.c). help gets the row's help line.
+ * controller's own, host/padmap.c), 3 for the reset (modern_pad_set does it).
+ * help gets the row's help line.
  */
 const char *modern_pad_row(int i, int *kind, const char **help);
 int modern_pad_choices(int i);

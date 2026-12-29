@@ -2,8 +2,9 @@
  * Config > Advanced and its pages. See modern.h.
  *
  * How the game's menus work (FFXiMain 2026-09-03):
- * - Menus are layouts from the menu DAT (English: ROM/119/51.DAT, chunk type
- *   0x30). The menu manager (0x10621838) opens them by name.
+ * - Menus are layouts from the menu DAT (English: ROM/119/51.DAT, Japanese:
+ *   ROM/91/15.DAT, chunk type 0x30). The menu manager (0x10621838) opens them
+ *   by name.
  * - A static menu table (0x103722d8) names each menu's handler: name, a
  *   pointer to the global that holds the handler, flags.
  * - What a menu shows is sprites (chunk type 0x31 sheets: quads of the game's
@@ -50,6 +51,7 @@
 #include "build.h"
 #include "cachedir.h"
 #include "prefpath.h"
+#include "../runtime/portable/gamecore/gamecore_config.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "ui/datui.h"
 #include "frame.h"
@@ -64,10 +66,12 @@
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
 #include "addons/host.h"
+#include "mods/mods.h"
 #include "svc/config.h"
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
+#include "pad_buttons.h"
 #include "padmap.h"
 #include "plat.h"
 #include "../runtime/portable/winapi/thunk.h"
@@ -350,18 +354,15 @@ static int g_now_w, g_now_h;
  * 33 lY, 35 lRx, 36 lRy (negated: up or left).
  *
  * Config > Gamepad has a row per function ("@pad<n>": function n), each a list
- * of the buttons. Giving a button to one function takes it from the one that
- * had it, which is left with none. Changes are written at once and the game is
- * told (its window message 0x800b rereads the pad values, as the tool's save
- * does), so no restart is needed.
+ * of the buttons. Giving a button to one function gives its old one to the
+ * function that had it (host/pad_buttons.h). Changes are written at once and
+ * the game is told (its window message 0x800b rereads the pad values, as the
+ * tool's save does), so no restart is needed.
  */
 static const char PAD_KEY
 	[] = "HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI",
- PAD_DEFAULT[] =
-	 "8,9,13,12,10,0,1,3,2,15,-1,-1,14,-33,-33,32,32,-36,-36,35,35,6,7,5,4,11,-1",
  PAD_MODE_DEFAULT[] = "1,1,0,0,0,1"; /* padmode000, as ffxi.reg has it */
 enum {
-	PAD_FUNCS = 32,
 	PAD_RELOAD =
 		0x800b, /* to window proc 10016870: reread the pad's registry */
 };
@@ -385,6 +386,7 @@ static List g_pad = { "@pad" };
  * is (host/padmap.c). "@pmap<n>" is padmap's control n.
  */
 static List g_pmap_axis = { "@pmapa" };
+static List g_reset = { "@reset" };
 static int pmap_ctl(const char *key)
 {
 	return !strncmp(key, "@pmap", 5) ? atoi(key + 5) : -1;
@@ -394,15 +396,10 @@ static int pmap_ctl(const char *key)
 static void pad_read(int v[PAD_FUNCS])
 {
 	char s[256];
-	const char *p = reg_get_string(PAD_KEY, "padsin000", s, sizeof s) ?
+
+	pad_map_read(v, reg_get_string(PAD_KEY, "padsin000", s, sizeof(s)) ?
 				s :
-				PAD_DEFAULT;
-	for (int i = 0; i < PAD_FUNCS; ++i) {
-		char *end;
-		long n = strtol(p, &end, 10);
-		v[i] = end == p ? -1 : (int)n;
-		p = *end == ',' ? end + 1 : end;
-	}
+				PAD_DEFAULT);
 }
 
 /*
@@ -419,23 +416,12 @@ static int pad_get(int f)
 	return 0;
 }
 
-static void pad_set(int f, int i)
+/* Saves the map and has the game read it. */
+static void pad_write(const int v[PAD_FUNCS])
 {
-	if (f < 0 || f >= PAD_FUNCS || i < 0 || i >= PAD_NBUTTONS)
-		return;
-	int v[PAD_FUNCS], code = PAD_BUTTONS[i].code;
-	pad_read(v);
-	if (v[f] == code)
-		return;
-	for (int k = 0; k < PAD_FUNCS && code >= 0; ++k)
-		if (k != f && v[k] == code)
-			v[k] = -1; /* the function that had it loses it */
-	v[f] = code;
 	char s[256];
-	size_t n = 0;
-	for (int k = 0; k < PAD_FUNCS && n < sizeof s; ++k)
-		n += (size_t)snprintf(s + n, sizeof s - n, k ? ",%d" : "%d",
-				      v[k]);
+
+	pad_map_write(v, s, sizeof(s));
 	reg_set_string(PAD_KEY, "padsin000", s);
 	/*
 	 * The reload reads padmode000 first (10002840). With none, it sets the
@@ -463,11 +449,58 @@ static void pad_set(int f, int i)
 	fprintf(stderr, "[modern] gamepad: padsin000 %s\n", s);
 }
 
+static void pad_set(int f, int i)
+{
+	int v[PAD_FUNCS];
+
+	if (f < 0 || f >= PAD_FUNCS || i < 0 || i >= PAD_NBUTTONS)
+		return;
+	pad_read(v);
+	if (v[f] != PAD_BUTTONS[i].code &&
+	    pad_map_assign(v, f, PAD_BUTTONS[i].code))
+		pad_write(v);
+}
+
+/*
+ * Left and right on a button's row. Each step starts from the map as it was
+ * before the first one, so the buttons passed on the way stay where they were.
+ */
+static void pad_step(int f, int by)
+{
+	static int before[PAD_FUNCS], last[PAD_FUNCS], row = -1;
+	int v[PAD_FUNCS], i = pad_get(f);
+
+	pad_read(v);
+	if (f != row || memcmp(v, last, sizeof(v)))
+		memcpy(before, v, sizeof(v));
+	row = f;
+	for (int n = 0; n < PAD_NBUTTONS; ++n) {
+		i = (i + by + PAD_NBUTTONS) % PAD_NBUTTONS;
+		memcpy(v, before, sizeof(v));
+		if (pad_map_assign(v, f, PAD_BUTTONS[i].code))
+			break;
+	}
+	memcpy(last, v, sizeof(v));
+	pad_write(v);
+}
+
+static void pad_reset(void)
+{
+	int v[PAD_FUNCS];
+
+	pad_map_read(v, PAD_DEFAULT);
+#ifdef FFXI_MOBILE
+	v[25] = -1; /* the game's soft keyboard, off: host64.c */
+#endif
+	pad_write(v);
+}
+
 static List *list_of(const char *key)
 {
 	if (pmap_ctl(key) >= 0)
 		return &g_pmap_axis;
 	return !strcmp(key, "@res")	? &g_res :
+	       !strcmp(key, "@reset")	? &g_reset :
 	       !strcmp(key, "@menu")	? &g_scale :
 	       !strncmp(key, "@pad", 4) ? &g_pad :
 					  NULL;
@@ -694,6 +727,9 @@ static float get(const Row *r)
 	if (!strncmp(r->key, "@pad", 4))
 		return (float)pad_get(atoi(r->key + 4));
 	const List *l = list_of(r->key);
+
+	if (l == &g_reset)
+		return 0.0f;
 	if (l)
 		return (float)list_at(l);
 	if (!strcmp(r->key, "@mode"))
@@ -726,6 +762,12 @@ static float get(const Row *r)
 		return (float)user32_cmd_as_ctrl();
 	if (!strcmp(r->key, "@hires_glyphs"))
 		return (float)d3d8_hires_glyphs();
+	if (!strcmp(r->key, "@vector_icons"))
+		return (float)d3d8_vector_icons();
+	if (!strcmp(r->key, "@font_textures"))
+		return (float)d3d8_font_textures();
+	if (!strncmp(r->key, "@mods", 5))
+		return (float)mods_on(atoi(r->key + 5));
 	if (!strcmp(r->key, "@addon"))
 		return g_addons && g_addon_top + (r - ADDON_ROWS) < g_addon_n ?
 			       (float)g_addons->get(g_addon_top +
@@ -764,6 +806,8 @@ static void set(const Row *r, float v)
 		padmap_set(pmap_ctl(r->key), (int)v);
 	else if (l == &g_pad)
 		pad_set(atoi(r->key + 4), (int)v);
+	else if (l == &g_reset)
+		pad_reset();
 	else if (l || !strcmp(r->key, "@mode")) {
 		if (l)
 			list_set(l, (int)v);
@@ -834,6 +878,14 @@ static void set(const Row *r, float v)
 	} else if (!strcmp(r->key, "@hires_glyphs")) {
 		d3d8_set_hires_glyphs(v != 0.0f);
 		g_host_touched = 1;
+	} else if (!strcmp(r->key, "@vector_icons")) {
+		d3d8_set_vector_icons(v != 0.0f);
+		g_host_touched = 1;
+	} else if (!strcmp(r->key, "@font_textures")) {
+		d3d8_set_font_textures(v != 0.0f);
+		g_host_touched = 1;
+	} else if (!strncmp(r->key, "@mods", 5)) {
+		mods_set_on(atoi(r->key + 5), v != 0.0f);
 	} else if (!strcmp(r->key, "@addon")) {
 		int i = g_addon_top + (int)(r - ADDON_ROWS);
 		if (g_addons && i < g_addon_n)
@@ -1597,6 +1649,15 @@ static const Row GAMEPAD_ROWS[] = {
 	PAD_ROW("Soft Keyboard", 25,
 		"The game's on-screen keyboard, to type with the pad."),
 #endif
+	{ "Reset Buttons",
+	  "@reset",
+	  PICK,
+	  0,
+	  { 0 },
+	  { 0 },
+	  0,
+	  0,
+	  "Put every button back as it was at first." },
 	HEADER_ROW("Sticks"),
 	{ "Left Stick Across", "@pmap16", PICK, 0, { 0 }, { 0 }, 0, 0, "" },
 	{ "Left Stick Up / Down", "@pmap17", PICK, 0, { 0 }, { 0 }, 0, 0, "" },
@@ -1607,6 +1668,74 @@ static const Row GAMEPAD_ROWS[] = {
 	PAD_ROW("Down", 22, "Down in menus."),
 	PAD_ROW("Left", 23, "Left in menus."),
 	PAD_ROW("Right", 24, "Right in menus."),
+};
+
+/* Our own replacements for parts of the game's interface (host/mods). */
+static const Row MODS_ROWS[] = {
+	HEADER_ROW("Touch"),
+	{ "Actions & Macros",
+	  "@mods0",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Touch keys for the target's actions and your macros, in place of the command menu and macro palettes." },
+	{ "Chat",
+	  "@mods1",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "A touch chat log with tabs, phrase replies and tell cards, in place of the game's log windows." },
+	{ "Party",
+	  "@mods2",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "A touch party list with buffs and debuffs, in place of the game's party and alliance lists." },
+	{ "Target",
+	  "@mods3",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "A touch target card at the top of the screen, in place of the game's target window." },
+	{ "Trusts",
+	  "@mods4",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Trust sets you call with one tap, in place of the game's Trust list." },
+	{ "Equipment",
+	  "@mods5",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Your gear and equip sets, for touch. Replaces the game's Equipment window." },
+	{ "Main menu",
+	  "@mods6",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "The game's main menu as one touch screen, with its sub-menus as lists. Replaces the game's main menu." },
 };
 
 static const Row INTERFACE_ROWS[] = {
@@ -1704,6 +1833,24 @@ static const Row INTERFACE_ROWS[] = {
 	  0,
 	  0,
 	  "The menus' and nameplates' letters redrawn to stay sharp at any UI Scale. Off: the game's own." },
+	{ "Font Textures",
+	  "@font_textures",
+	  CHOICE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "The game's text drawn from larger font images. Off: the game's own." },
+	{ "Vector Status Icons",
+	  "@vector_icons",
+	  CHOICE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Buff and debuff icons redrawn to stay sharp at any UI Scale. Off: the game's own." },
 	HEADER_ROW("Addons"),
 	{ "Addon Scale",
 	  "@addon_scale",
@@ -1891,6 +2038,8 @@ static void save(void)
 				fprintf(f, "game_shadows=%d\n", g_own_shadows);
 			fprintf(f, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
 			fprintf(f, "hires_glyphs=%d\n", d3d8_hires_glyphs());
+			fprintf(f, "vector_icons=%d\n", d3d8_vector_icons());
+			fprintf(f, "font_textures=%d\n", d3d8_font_textures());
 			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
 			if (g_ui_scale > 0.0f)
 				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
@@ -2011,6 +2160,9 @@ static void lists_fill(void)
 		for (int i = 0; i < PAD_NBUTTONS; ++i)
 			SDL_strlcpy(g_pad.text[g_pad.n++], PAD_BUTTONS[i].name,
 				    sizeof g_pad.text[0]);
+	if (!g_reset.n)
+		SDL_strlcpy(g_reset.text[g_reset.n++], "Reset",
+			    sizeof(g_reset.text[0]));
 	if (!g_pmap_axis.n)
 		for (int i = 0; i < PADMAP_NAXIS_CHOICES; ++i)
 			SDL_strlcpy(g_pmap_axis.text[g_pmap_axis.n++],
@@ -2128,7 +2280,21 @@ static uint8_t *dat_chunk(const char *file, int type, const char *name,
 	return out;
 }
 
-/* The layout called name in the menu DAT (the lobby's: 50.DAT). */
+/* The menu DAT of the game's language. */
+static const char *menu_dat(void)
+{
+	return gamecore_language() == GAMECORE_JAPANESE ? "ROM\\91\\15.DAT" :
+							  "ROM\\119\\51.DAT";
+}
+
+/* The lobby's menu DAT, the same way. */
+static const char *lobby_dat(void)
+{
+	return gamecore_language() == GAMECORE_JAPANESE ? "ROM\\91\\16.DAT" :
+							  "ROM\\119\\50.DAT";
+}
+
+/* The layout called name in one of them. */
 static uint8_t *dat_layout_in(const char *file, const char *name, size_t *size)
 {
 	return dat_chunk(file, 0x30, name, size);
@@ -2136,7 +2302,7 @@ static uint8_t *dat_layout_in(const char *file, const char *name, size_t *size)
 
 static uint8_t *dat_layout(const char *name, size_t *size)
 {
-	return dat_layout_in("ROM\\119\\51.DAT", name, size);
+	return dat_layout_in(menu_dat(), name, size);
 }
 
 static void w16(uint8_t *p, int v)
@@ -2547,6 +2713,12 @@ static Page PAGES[] = {
 	  0x1c0201u,
 #endif
 	  INTERFACE_ROWS, sizeof INTERFACE_ROWS / sizeof INTERFACE_ROWS[0] },
+	{ "menu    modsw   ", "Mods",
+	  "Our own touch replacements for parts of the game's interface.",
+	  0x1c0201u, MODS_ROWS, SDL_arraysize(MODS_ROWS) },
+	/* filled by mods alone (add_mod_rows): not listed while empty */
+	{ "menu    hudpagew", "HUD", "What mods draw over the game.", 0x1c0201u,
+	  NULL, 0 },
 	{ "menu    gamepadw", "Gamepad",
 	  "Which button does what: the game's gamepad settings.", 0x1c0209u,
 	  GAMEPAD_ROWS, sizeof GAMEPAD_ROWS / sizeof GAMEPAD_ROWS[0] },
@@ -2586,6 +2758,8 @@ static const Spare SPARES[] = {
 };
 
 static int g_npages; /* all but Addons without mods or the addon host */
+/* The pages with rows, as the Advanced list shows them. */
+static int g_adv_page[NPAGES], g_nadv;
 static int g_spr_track,
 	g_spr_fill; /* a slider's hit area (nothing to see) and its fill */
 /*
@@ -2812,7 +2986,7 @@ static void list_sprites(List *l)
 {
 	for (int i = 0; i < l->n; ++i) {
 		l->spr[i] = sprite_begin();
-		if (l == &g_pad ||
+		if (l == &g_pad || l == &g_reset ||
 		    l == &g_pmap_axis) /* a PICK row's: centred in its box */
 			words((TRACK_W - text_width(l->text[i])) / 2 - 0x25,
 			      2 - 4, l->text[i], 0);
@@ -2843,6 +3017,8 @@ static int build_sheet(void)
 	g_spr_blank = sprite_begin();
 	part(0, 0, 1, 1, 1, 1, 0, 0, 0x7f7f7f00u, M_ITEM, GAUGE);
 	for (int k = 0; k < NPAGES; ++k) {
+		if (!PAGES[k].nrows)
+			continue;
 		layout_items(&PAGES[k]);
 		page_sprites(&PAGES[k]);
 	}
@@ -2889,6 +3065,7 @@ static int build_sheet(void)
 	list_sprites(&g_scale);
 	list_sprites(&g_pad);
 	list_sprites(&g_pmap_axis);
+	list_sprites(&g_reset);
 	g_spr_listen =
 		sprite_begin(); /* as a PICK row's value, centred in its box */
 	words((TRACK_W - text_width("Push the stick...")) / 2 - 0x25, 2 - 4,
@@ -3125,7 +3302,7 @@ static const char ADV_NAME[] = "menu    advancew";
 static uint8_t *adv_layout(size_t *out_size)
 {
 	static const uint8_t NONE[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-	int n = g_npages;
+	int n = g_nadv;
 	const Ref window[2] = { { 0, n - 1, "menu    comwin  " },
 				{ 6, 0, "anc     anc_s   " } };
 	uint8_t *dst = calloc(1, 0x20 + 96 + (size_t)(n + 1) * 64);
@@ -3141,9 +3318,10 @@ static uint8_t *adv_layout(size_t *out_size)
 			down = (uint8_t)((k + 1) % n + 1),
 			id = (uint8_t)(k + 1);
 		const uint8_t links[6] = { up, down, up, down, id, id };
-		Ref ref = { 0, PAGES[k].spr_config, SHEET_NAME };
+		Ref item = { 0, PAGES[g_adv_page[k]].spr_config, SHEET_NAME };
+
 		to += block(dst + to, 16, 6 + 16 * k, 88, 16, k + 1, links,
-			    &ref, 1, "-1", "-1", 0);
+			    &item, 1, "-1", "-1", 0);
 	}
 	Ref tab = { 0, g_spr_adv_title, SHEET_NAME };
 	size_t at = to;
@@ -3707,6 +3885,11 @@ static int g_gp_open; /* Config > Gamepad is up */
 static SDL_AtomicInt g_gp_want,
 	g_menus_in; /* the touch controls' Pad: Gamepad opened (modern_frame), once the menus are in */
 
+int modern_gamepad_open(void)
+{
+	return g_gp_open;
+}
+
 void modern_open_gamepad(void)
 {
 	if (SDL_GetAtomicInt(&g_menus_in))
@@ -3940,7 +4123,10 @@ const char *modern_pad_row(int i, int *kind, const char **help)
 		return NULL;
 	const Row *r = &GAMEPAD_ROWS[i];
 	int c = rec_key(r);
-	*kind = r->kind == HEADER ? 0 : c >= PAD_ROW ? 1 : 2;
+	*kind = r->kind == HEADER	    ? 0 :
+		list_of(r->key) == &g_reset ? 3 :
+		c >= PAD_ROW		    ? 1 :
+					      2;
 	*help = r->help;
 	return r->label;
 }
@@ -3949,7 +4135,8 @@ int modern_pad_choices(int i)
 {
 	int kind;
 	const char *help;
-	if (!modern_pad_row(i, &kind, &help) || !kind)
+
+	if (!modern_pad_row(i, &kind, &help) || !kind || kind == 3)
 		return 0;
 	return kind == 1 ? PAD_NBUTTONS : PADMAP_NAXIS_CHOICES;
 }
@@ -3973,8 +4160,13 @@ int modern_pad_get(int i)
 void modern_pad_set(int i, int choice)
 {
 	int c = i >= 0 && i < PAD_NROWS ? rec_key(&GAMEPAD_ROWS[i]) : -1;
-	if (c < 0)
+
+	if (c < 0) {
+		if (i >= 0 && i < PAD_NROWS &&
+		    list_of(GAMEPAD_ROWS[i].key) == &g_reset)
+			pad_reset();
 		return;
+	}
 	if (rec_now() == c)
 		padmap_listen(-1), g_pad_listen = -1;
 	if (c >= PAD_ROW)
@@ -4235,7 +4427,6 @@ static void page_input(Guest *g)
 			 * controller, it only says so.
 			 */
 			g_pmap_missed_ctl = -1, g_pad_listen = -1;
-			g_pmap_nopad_ctl = padmap_device() ? -1 : rec_key(row);
 			if (pmap_ctl(row->key) >= 0)
 				padmap_listen(pmap_ctl(row->key));
 			else {
@@ -4245,6 +4436,14 @@ static void page_input(Guest *g)
 						       atoi(row->key + 4) :
 						       -1;
 			}
+			g_pmap_nopad_ctl =
+				padmap_listening() < 0 ? rec_key(row) : -1;
+		} else if (row->kind == PICK && l == &g_reset) {
+			if (ev == EV_SELECT)
+				set(row, 0.0f);
+		} else if (row->kind == PICK && l == &g_pad &&
+			   (ev == EV_LEFT || ev == EV_RIGHT)) {
+			pad_step(atoi(row->key + 4), ev == EV_RIGHT ? 1 : -1);
 		} else if (row->kind == PICK && l && l->n) {
 			int at = (int)get(row);
 			if (ev == EV_LEFT)
@@ -4274,16 +4473,18 @@ static void page_input(Guest *g)
 static void adv_draw(Guest *g)
 {
 	uint32_t window = window_of(g->ecx);
-	for (int k = 0; k < g_npages; ++k)
-		help(window, k + 1, PAGES[k].str_config_help);
+
+	for (int k = 0; k < g_nadv; ++k)
+		help(window, k + 1, PAGES[g_adv_page[k]].str_config_help);
 	RET(0, 0);
 }
 
 static void adv_input(Guest *g)
 {
 	int ev = (int16_t)ARG(0), id = (int16_t)ARG(1);
-	if (ev == EV_SELECT && id >= 1 && id <= g_npages)
-		open_page(id - 1);
+
+	if (ev == EV_SELECT && id >= 1 && id <= g_nadv)
+		open_page(g_adv_page[id - 1]);
 	RET(0, 2);
 }
 
@@ -4605,7 +4806,7 @@ static const uint8_t *sheet_sprite(const uint8_t *p, size_t n, int index,
 static int lobby_sheet(void)
 {
 	size_t n;
-	uint8_t *win = dat_chunk("ROM\\119\\50.DAT", 0x31, LOBBY_WIN_SHEET, &n);
+	uint8_t *win = dat_chunk(lobby_dat(), 0x31, LOBBY_WIN_SHEET, &n);
 	int nparts = 0;
 	const uint8_t *parts =
 		win ? sheet_sprite(win, n, LOBBY_PANEL, &nparts) : NULL;
@@ -4685,7 +4886,7 @@ static int lobby_sheet(void)
 static uint8_t *lobby_layout(size_t *out_size)
 {
 	size_t size;
-	uint8_t *src = dat_layout_in("ROM\\119\\50.DAT", LOBBY_NAME, &size);
+	uint8_t *src = dat_layout_in(lobby_dat(), LOBBY_NAME, &size);
 	if (!src || src[0x11] != LOBBY_ITEMS) {
 		free(src);
 		return NULL;
@@ -4861,7 +5062,7 @@ static void install(void)
 						layout = find_layout(name);
 				title(layout, PAGES[k].str_title);
 			}
-		} else {
+		} else if (PAGES[k].nrows) {
 			uint32_t layout = find_layout(PAGES[k].name);
 			if (!layout)
 				add(LAYOUT_ADD, MGR, PAGES[k].layout),
@@ -4954,7 +5155,9 @@ static void add_mod_rows(void)
 		Row *rows = g_page_rows[k];
 
 		if (p->rows != rows) {
-			memcpy(rows, p->rows, sizeof(Row) * (size_t)p->nrows);
+			if (p->nrows)
+				memcpy(rows, p->rows,
+				       sizeof(Row) * (size_t)p->nrows);
 			p->rows = rows;
 		}
 		for (h = 0; h < p->nrows; ++h)
@@ -4989,6 +5192,14 @@ static void add_mod_rows(void)
 	}
 }
 
+static void list_pages(void)
+{
+	g_nadv = 0;
+	for (int k = 0; k < g_npages; ++k)
+		if (PAGES[k].nrows)
+			g_adv_page[g_nadv++] = k;
+}
+
 static int setup(void)
 {
 	static const uint32_t CONFIG_KNOWN[7] = { FFXI_MODERN_CONFIG_SLOT0,
@@ -5008,11 +5219,16 @@ static int setup(void)
 			return 0;
 	g_npages = g_addons ? NPAGES : NPAGES - 1;
 	add_mod_rows();
+	list_pages();
+	/*
+	 * A duplicate is spare even when its menu exists, as conf1win does in
+	 * Japanese: the game uses the first entry.
+	 */
 	for (size_t k = 0; k < sizeof SPARES / sizeof SPARES[0]; ++k)
 		if (!guest_is(SPARES[k].at, SPARES[k].was, 16) ||
-		    (SPARES[k].dup &&
-		     !guest_is(SPARES[k].at - 0x2c, SPARES[k].was, 16)) ||
-		    find_layout(SPARES[k].was))
+		    (SPARES[k].dup ?
+			     !guest_is(SPARES[k].at - 0x2c, SPARES[k].was, 16) :
+			     find_layout(SPARES[k].was) != 0))
 			return 0;
 	g_actions_ok =
 		guest_is(ACTION_LISTS, ACTIONS_KNOWN, sizeof ACTIONS_KNOWN);
@@ -5044,8 +5260,8 @@ static int setup(void)
 	uint8_t *c = config_layout(&csize);
 	if (!c) {
 		fprintf(stderr,
-			"[modern] the Config list in %s\\ROM\\119\\51.DAT is not the one known\n",
-			g_game);
+			"[modern] the Config list in %s\\%s is not the one known\n",
+			g_game, menu_dat());
 		return 0;
 	}
 	g_sheet_guest = gbytes(S.p, (uint32_t)S.n), g_nsprites = S.sprites;
@@ -5065,6 +5281,9 @@ static int setup(void)
 	for (int k = 0; k < g_npages; ++k) {
 		Page *p = &PAGES[k];
 		size_t n;
+
+		if (!p->nrows)
+			continue;
 		if (k == PAGE_ADDONS)
 			for (int r = 1; r <= ADDON_VIS; ++r) {
 				char name[17];
@@ -5341,6 +5560,11 @@ float modern_addon_scale(void)
 	return g_addon_px < 0.5f ? 0.5f : g_addon_px > 4.0f ? 4.0f : g_addon_px;
 }
 
+void modern_menu_size(int *w, int *h)
+{
+	*w = g_menu_w, *h = g_menu_h;
+}
+
 void modern_window_size(int w, int h, int menu_w, int menu_h)
 {
 	w &= ~1, h &= ~1;
@@ -5465,6 +5689,31 @@ static void game_shadows_follow(void)
 		g_own_shadows = own, g_host_touched = 1;
 		save();
 	}
+}
+
+int modern_shadows(void)
+{
+	if (!FFXI_MODERN)
+		return -1;
+	if (g_own_shadows >= 0)
+		return g_own_shadows;
+	return (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ 58 });
+}
+
+/* While held, the value waits here for game_shadows_follow to put back. */
+void modern_set_shadows(int v)
+{
+	if (!FFXI_MODERN || v < 0 || v > 2)
+		return;
+	if (g_own_shadows >= 0) {
+		if (v != g_own_shadows) {
+			g_own_shadows = v;
+			g_host_touched = 1;
+			save();
+		}
+		return;
+	}
+	guest_call(CONFIG_SET, 2, (uint32_t[]){ 58, (uint32_t)v });
 }
 
 /*
@@ -5976,6 +6225,23 @@ void modern_frame(void)
 #endif
 }
 
+int modern_font_textures(const char *data_dir)
+{
+	char dir[1024], path[1100], buf[16];
+
+	if (data_dir) {
+		SDL_strlcpy(dir, data_dir, sizeof(dir));
+	} else {
+		char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+
+		SDL_strlcpy(dir, pref ? pref : "", sizeof(dir));
+		SDL_free(pref);
+	}
+	join(dir, "modern.cfg", path, sizeof(path));
+	return !cfg_value(path, "font_textures", buf, sizeof(buf)) ||
+	       atoi(buf) != 0;
+}
+
 void modern_init(const ModernSetup *setup)
 {
 	g_setup = *setup;
@@ -6048,6 +6314,9 @@ void modern_init(const ModernSetup *setup)
 	if (cfg_value(path, "hires_glyphs", buf, sizeof(buf)) &&
 	    !getenv("FFXI_HIRES_GLYPHS"))
 		d3d8_set_hires_glyphs(atoi(buf) != 0);
+	if (cfg_value(path, "vector_icons", buf, sizeof(buf)))
+		d3d8_set_vector_icons(atoi(buf) != 0);
+	d3d8_set_font_textures(modern_font_textures(g_data_dir));
 	if (cfg_value(path, "addon_scale", buf, sizeof buf)) {
 		float v = strtof(buf, NULL);
 		if (v >= 0.5f && v <= 4.0f)

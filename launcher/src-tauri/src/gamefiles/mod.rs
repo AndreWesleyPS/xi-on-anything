@@ -72,6 +72,12 @@ pub fn game_dir(root: &Path) -> PathBuf {
     root.join("SquareEnix").join("FINAL FANTASY XI")
 }
 
+/// Whether the install of `game` (a game_dir) stopped while unpacking. Its FFXiMain.dll may be
+/// there without the rest, until install() runs over it again.
+pub fn unfinished(game: &Path) -> bool {
+    game.parent().and_then(Path::parent).is_some_and(|root| root.join(MARK).exists())
+}
+
 /// Where the launcher keeps a downloaded set: beside the install root.
 pub fn default_download_dir(root: &Path) -> PathBuf {
     root.parent().unwrap_or(root).join("FFXI installer")
@@ -369,6 +375,15 @@ pub fn needed_bytes(consume: bool) -> u64 {
     INSTALLED_BYTES + if consume { largest } else { set } + 1_000_000_000
 }
 
+/// The free room an install still takes, given what a stopped one left. The volumes it dropped are
+/// downloaded again before unpacking goes over the old files, so the whole set and those files are
+/// on disk together.
+pub fn room_left(consume: bool, left: &Partial) -> u64 {
+    let set: u64 = PARTS.iter().map(|p| p.size).sum();
+    let peak = needed_bytes(consume).max(left.unpacked + set);
+    peak.saturating_sub(left.unpacked + left.downloaded)
+}
+
 /// Bytes free where `path` is (the nearest folder of it that exists); None where that cannot be told.
 pub fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
@@ -431,6 +446,8 @@ pub fn remove(root: &Path) -> Result<u64, String> {
 #[derive(serde::Serialize, Default)]
 pub struct Partial {
     pub downloaded: u64,
+    /// bytes under the install root, when unpacking had begun
+    pub unpacked: u64,
     pub unpacking: bool,
 }
 
@@ -442,7 +459,9 @@ pub fn partial(root: &Path) -> Partial {
         downloaded += path.metadata().map(|m| m.len()).unwrap_or(0);
         downloaded += path.with_extension("download").metadata().map(|m| m.len()).unwrap_or(0);
     }
-    Partial { downloaded, unpacking: root.join(MARK).exists() }
+    let unpacking = root.join(MARK).exists();
+    let unpacked = if unpacking { crate::installs::size(root) } else { 0 };
+    Partial { downloaded, unpacked, unpacking }
 }
 
 enum Fetch {
@@ -564,6 +583,44 @@ mod tests {
         .unwrap();
         println!("installed {} in {:.0} s", game.display(), started.elapsed().as_secs_f64());
         assert!(game.join("FFXiMain.dll").is_file());
+    }
+
+    #[test]
+    fn a_stopped_unpack_is_unfinished_until_its_mark_goes() {
+        let root = std::env::temp_dir().join(format!("gf-unfinished-{}", std::process::id())).join("PlayOnline");
+        let game = game_dir(&root);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("FFXiMain.dll"), [0u8; 10]).unwrap();
+        std::fs::write(root.join(MARK), b"").unwrap();
+        assert!(unfinished(&game));
+        std::fs::remove_file(root.join(MARK)).unwrap();
+        assert!(!unfinished(&game));
+        assert!(!unfinished(Path::new("")), "no folder is not an install");
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn a_stopped_install_needs_only_the_room_it_has_not_taken() {
+        let set: u64 = PARTS.iter().map(|p| p.size).sum();
+        let left = |downloaded, unpacked| Partial { downloaded, unpacked, unpacking: unpacked > 0 };
+        assert_eq!(room_left(true, &left(0, 0)), needed_bytes(true));
+        assert_eq!(room_left(true, &left(set, 0)), needed_bytes(true) - set);
+        assert_eq!(room_left(true, &left(set, 2_000_000_000)), needed_bytes(true) - set - 2_000_000_000);
+        // nearly done, its volumes dropped: they all come down again beside the unpacked files
+        assert_eq!(room_left(true, &left(0, 14_000_000_000)), set);
+        assert_eq!(room_left(true, &left(set, 14_000_000_000)), 0);
+    }
+
+    #[test]
+    fn unpacked_bytes_count_only_while_the_mark_is_there() {
+        let base = std::env::temp_dir().join(format!("gf-unpacked-{}", std::process::id()));
+        let root = base.join("PlayOnline");
+        std::fs::create_dir_all(game_dir(&root)).unwrap();
+        std::fs::write(game_dir(&root).join("FFXiMain.dll"), [0u8; 100]).unwrap();
+        assert_eq!(partial(&root).unpacked, 0);
+        std::fs::write(root.join(MARK), b"").unwrap();
+        assert_eq!(partial(&root).unpacked, 100);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

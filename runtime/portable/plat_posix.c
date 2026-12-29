@@ -44,6 +44,7 @@
 #if defined(__APPLE__)
 #include <os/os_sync_wait_on_address.h>
 #include <pthread/qos.h>
+#include <sys/event.h>
 #include <sys/sysctl.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
@@ -103,9 +104,13 @@ int plat_commit(void *p, size_t size)
 	return end <= emscripten_get_heap_size() || emscripten_resize_heap(end);
 }
 
+/* Memory the heap has not grown to yet is zero, and writing it would trap. */
 void plat_decommit(void *p, size_t size)
 {
-	memset(p, 0, size);
+	size_t at = (size_t)(uintptr_t)p, end = emscripten_get_heap_size();
+
+	if (at < end)
+		memset(p, 0, size < end - at ? size : end - at);
 }
 
 /* The host's malloc (sbrk) may not grow into the guest's part of memory: linked with
@@ -1344,6 +1349,37 @@ void plat_sleep_ms(uint32_t ms)
 	while (nanosleep(&t, &t) != 0 && errno == EINTR) {
 	}
 }
+
+#ifdef PLAT_FRAME_TIMER
+/* macOS can coalesce a background window's short sleeps for nearly 200 ms. */
+void plat_frame_sleep_until(uint64_t when)
+{
+	static int queue = -1;
+	struct kevent timer, event;
+	uint64_t now;
+	int n;
+
+	if (queue < 0)
+		queue = kqueue();
+	while ((now = rt_monotonic_ns()) < when) {
+		uint64_t ns = when - now;
+
+		if (queue < 0) {
+			plat_sleep_us((uint32_t)((ns + 999) / 1000));
+			return;
+		}
+		EV_SET(&timer, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
+		       NOTE_NSECONDS | NOTE_CRITICAL, ns, NULL);
+		n = kevent(queue, &timer, 1, &event, 1, NULL);
+		if (n == 1 && !(event.flags & EV_ERROR))
+			continue;
+		if (n < 0 && errno == EINTR)
+			continue;
+		close(queue);
+		queue = -1;
+	}
+}
+#endif
 
 void plat_yield(void)
 {

@@ -21,6 +21,7 @@ mod installer;
 mod ios_game;
 mod installs;
 mod lsb;
+mod gameupdate;
 mod gamever;
 mod phone;
 mod provider;
@@ -340,6 +341,8 @@ struct InstallInfo {
     /// Android: the install's build when the app plays it, else the newest it knows, so the
     /// window can say which an unsupported install should be
     plays: String,
+    /// the launcher's own install stopped while unpacking (then found is false)
+    unpacking: bool,
 }
 
 /// The overlays in a folder of overlays (XIPivot's DATs folder), empty for a single overlay.
@@ -358,8 +361,10 @@ async fn install_info(game_path: String) -> Result<InstallInfo, String> {
 
 fn install_info_now(game_path: String) -> InstallInfo {
     let game = std::path::Path::new(&game_path);
-    if game_path.is_empty() || !game.join("FFXiMain.dll").exists() {
-        return InstallInfo { found: false, version: String::new(), supported: false, build: String::new(), plays: String::new() };
+    // an unpack that stopped leaves FFXiMain.dll without the rest: unfinished, not an unknown build
+    let unpacking = !game_path.is_empty() && gamefiles::unfinished(game);
+    if game_path.is_empty() || unpacking || !game.join("FFXiMain.dll").exists() {
+        return InstallInfo { found: false, version: String::new(), supported: false, build: String::new(), plays: String::new(), unpacking };
     }
     let sha = gamever::ffximain_sha256(game).unwrap_or_default();
     // a build host64 knows: the game is downloaded for it (installer.rs)
@@ -373,6 +378,7 @@ fn install_info_now(game_path: String) -> InstallInfo {
         supported,
         build: sha.get(..12).unwrap_or_default().to_string(),
         plays,
+        unpacking: false,
     }
 }
 
@@ -442,8 +448,7 @@ struct GameFilesDefaults {
     game: String,
     download_dir: String,
     download_bytes: u64,
-    /// the room an install from Square Enix takes at its peak: the set and the game together, or
-    /// on a phone (which drops the set as it unpacks it) the game and about one volume more
+    /// the free room an install from Square Enix still takes, past what a stopped one left
     needed_bytes: u64,
     /// free where the install goes, when that can be told
     free_bytes: Option<u64>,
@@ -454,17 +459,19 @@ struct GameFilesDefaults {
     documents: String,
 }
 
-#[tauri::command]
+// async: sizing a stopped install walks its files, too slow for the main thread
+#[tauri::command(async)]
 fn game_files_defaults() -> GameFilesDefaults {
     let root = gamefiles::default_root();
+    let partial = gamefiles::partial(&root);
     GameFilesDefaults {
         game: gamefiles::game_dir(&root).to_string_lossy().into_owned(),
         download_dir: gamefiles::default_download_dir(&root).to_string_lossy().into_owned(),
         root: root.to_string_lossy().into_owned(),
         download_bytes: gamefiles::PARTS.iter().map(|p| p.size).sum(),
-        needed_bytes: gamefiles::needed_bytes(cfg!(any(target_os = "android", target_os = "ios"))),
+        needed_bytes: gamefiles::room_left(cfg!(any(target_os = "android", target_os = "ios")), &partial),
         free_bytes: gamefiles::free_bytes(&root),
-        partial: gamefiles::partial(&root),
+        partial,
         documents: if cfg!(target_os = "ios") {
             std::env::var("HOME").map(|h| format!("{h}/Documents")).unwrap_or_default()
         } else {
@@ -503,13 +510,16 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
         let _awake = Awake::new();
         #[cfg(target_os = "android")]
         let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut throttle = installer::Throttle::default();
         let mut report = |p: installer::Progress| {
             #[cfg(target_os = "android")]
             if shown.elapsed() >= std::time::Duration::from_secs(1) {
                 shown = std::time::Instant::now();
                 android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
             }
-            let _ = app.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            if throttle.due(&p) {
+                let _ = app.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            }
         };
         installs::from_url(&url, &dest, &mut report).map(|p| p.to_string_lossy().into_owned())
     })
@@ -541,11 +551,15 @@ async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value
         let _awake = Awake::new();
         #[cfg(target_os = "android")]
         let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut throttle = installer::Throttle::default();
         let mut report = |p: installer::Progress| {
             #[cfg(target_os = "android")]
             if shown.elapsed() >= std::time::Duration::from_secs(1) {
                 shown = std::time::Instant::now();
                 android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            if !throttle.due(&p) {
+                return;
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let _ = app.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
@@ -606,11 +620,15 @@ async fn server_job<T: Send + 'static>(
         let _awake = Awake::new();
         #[cfg(target_os = "android")]
         let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut throttle = installer::Throttle::default();
         let mut report = |p: installer::Progress| {
             #[cfg(target_os = "android")]
             if shown.elapsed() >= std::time::Duration::from_secs(1) {
                 shown = std::time::Instant::now();
                 android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            if !throttle.due(&p) {
+                return;
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let _ = app2.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
@@ -833,6 +851,7 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         let run = || -> Result<GameInstalled, String> {
         #[cfg(target_os = "android")]
         let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut throttle = installer::Throttle::default();
         let mut report = |p: installer::Progress| {
             #[cfg(target_os = "android")]
             if shown.elapsed() >= std::time::Duration::from_secs(1) {
@@ -840,7 +859,9 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
                 let text = if p.detail.is_empty() { format!("Step {} of {}", p.step, p.steps) } else { p.detail.clone() };
                 android_game::install_progress(&p.label, &text, p.fraction.unwrap_or(-1.0));
             }
-            let _ = app.emit("game-files-progress", p);
+            if throttle.due(&p) {
+                let _ = app.emit("game-files-progress", p);
+            }
         };
         let (first, step, steps, downloaded) = match from.filter(|f| !f.is_empty()) {
             Some(dir) => {
@@ -888,6 +909,25 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         _ => {}
     }
     result?
+}
+
+/// Whether PlayOnline has a newer game version than the account's install (gameupdate.rs).
+#[tauri::command]
+async fn game_update_check(app: AppHandle, account_id: String) -> Result<gameupdate::Check, String> {
+    let cfg = config::load(&config_dir(&app)?);
+    let account = find_account(&cfg, &account_id)?;
+    tauri::async_runtime::spawn_blocking(move || gameupdate::check(&cfg, &account)).await.map_err(|e| e.to_string())?
+}
+
+/// Updates the account's install from PlayOnline and returns its version. install_cancel stops it.
+#[tauri::command]
+async fn game_update(app: AppHandle, running: State<'_, Arc<Running>>, account_id: String) -> Result<String, String> {
+    if game::is_running(&running) {
+        return Err("Quit FINAL FANTASY XI before updating it.".into());
+    }
+    let cfg = config::load(&config_dir(&app)?);
+    let account = find_account(&cfg, &account_id)?;
+    tauri::async_runtime::spawn_blocking(move || gameupdate::update(&cfg, &account)).await.map_err(|e| e.to_string())?
 }
 
 /// A call from the window to the account provider (docs/provider.md). The provider's own window
@@ -1331,6 +1371,8 @@ pub fn run() {
             client_status,
             game_files_defaults,
             install_game,
+            game_update_check,
+            game_update,
             install_remove,
             install_locate,
             install_from_url,

@@ -162,7 +162,7 @@ function renderPlay() {
     li.innerHTML = `
       <div class="swipe-l"><button data-mv="-1" aria-label="Move up"${i === 0 ? " disabled" : ""}><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button><button data-mv="1" aria-label="Move down"${i === cfg.accounts.length - 1 ? " disabled" : ""}><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></div>
       <div class="swipe-r"><button data-edit>Edit</button><button class="danger" data-del>Delete</button></div>
-      <button class="grow row"><span class="portrait" data-face="${esc(x.id)}"></span><span class="grow"><span class="title">${esc(label(x))}</span><span class="sub">${esc(kindName(x))}</span></span></button>`;
+      <button class="grow row"><span class="portrait" data-face="${esc(x.id)}"></span><span class="grow"><span class="title" translate="no">${esc(label(x))}</span><span class="sub">${esc(kindName(x))}</span></span></button>`;
     paintPortrait($(".portrait", li), x);
     const row = $(".row", li);
     row.addEventListener("click", () => (swipeOpen ? closeSwipe() : playAccount(x.id)));
@@ -257,6 +257,7 @@ async function playAccount(id) {
   const a = account();
   const info = installs[gamePath(a)];
   if (gameJob) return oops("The game is still installing. See the Game tab.");
+  if (info?.unpacking) return oops("The game's install stopped while unpacking. Go to the Game tab to continue it.");
   if (!info?.found) return oops(`${label(a)} has no game install. Go to the Game tab to add one.`);
   if (!info.supported) return oops(`${label(a)}'s install is ${info.version || "an unknown version"}, which this app can't play. Go to the Game tab to change it.`);
   play(a);
@@ -277,7 +278,7 @@ async function pickAccount(id) {
 // to the provider too (portraitChanged), as there.
 function openLook(a, which = "portrait") {
   const body = openSheet(`
-    <div class="sheet-head"><h1>${esc(label(a))}</h1><button class="chip" data-act="done">Done</button></div>
+    <div class="sheet-head"><h1 translate="no">${esc(label(a))}</h1><button class="chip" data-act="done">Done</button></div>
     <div class="segmented"><button data-look="portrait">Portrait</button><button data-look="wallpaper">Wallpaper</button></div>
     <div id="look-body"></div>`);
   $('[data-act="done"]', body).addEventListener("click", closeSheet);
@@ -308,7 +309,7 @@ function openLook(a, which = "portrait") {
     grid.className = "picks faces";
     let shown = portraitGroups.find((g) => g.faces.some((f) => f.file === a.portrait))?.title ?? "Initials";
     const fill = () => {
-      chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.textContent === shown));
+      chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.group === shown));
       grid.innerHTML = "";
       if (shown === "Initials")
         for (const c of COLORS)
@@ -323,6 +324,7 @@ function openLook(a, which = "portrait") {
       const c = document.createElement("button");
       c.className = "chip";
       c.textContent = g.title;
+      c.dataset.group = g.title;
       c.addEventListener("click", () => ((shown = g.title), fill()));
       chips.append(c);
     }
@@ -454,7 +456,8 @@ listen("game-state", ({ payload: p }) => {
   if (p.state === "signing-in" || p.state === "running") busy(p.message, "");
   else if (p.state === "playing") idle(); // iOS: the game made, and on screen
   // an install's own update shows on the Game tab, which has its progress
-  else if (p.state === "updating") gameJob || busy("Updating FINAL FANTASY XI", p.message);
+  // (and a last report after an update ended shows nowhere)
+  else if (p.state === "updating") gameJob || $("#busy").hidden || busy("Updating FINAL FANTASY XI", p.message);
   else if (p.state === "exited") {
     idle();
     $("#play-line").textContent = p.message || "";
@@ -470,7 +473,7 @@ listen("update-progress", ({ payload: p }) => {
   if (gameJob) {
     gameJob.progress = { step: 0, steps: 0, label: "Updating the game", fraction: f, detail: line };
     if (tab === "game" || tab === "play") render();
-  } else busyUpdate(p, f, line);
+  } else if (!$("#busy").hidden) busyUpdate(p, f, line);
 });
 
 // A game folder as a player reads it: this app's own storage, or the card or phone storage it is on
@@ -542,7 +545,7 @@ function openSwitcher() {
       .map(
         (a) => `<li class="${a.id === selected ? "cur" : ""}"><button class="grow" data-pick="${esc(a.id)}" style="display:flex;gap:12px;align-items:center">
           <span class="portrait" data-face="${esc(a.id)}" style="width:36px;height:54px;font-size:22px"></span>
-          <span class="grow"><span class="title">${esc(label(a))}</span><span class="sub">${esc(kindName(a))} · ${esc(sub(a))}</span></span>
+          <span class="grow"><span class="title" translate="no">${esc(label(a))}</span><span class="sub">${esc(kindName(a))} · ${esc(sub(a))}</span></span>
           </button></li>`
       )
       .join("")}</ul>
@@ -805,6 +808,8 @@ function openEditor(id) {
     body.querySelectorAll("[data-switch]").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on", (d[s.dataset.switch] = !d[s.dataset.switch]))));
 
     if (name === "server") {
+      // the first start: before any account there is only this sheet
+      if (!cfg.accounts.length) $(".wz-body", body).append(languageSelect(() => (keep(), render(), draw())));
       body.querySelectorAll("[data-where]").forEach((b) =>
         b.addEventListener("click", () => {
           keep();
@@ -979,6 +984,7 @@ const usersOf = (inst) => cfg.accounts.filter((a) => samePath(gamePath(a), inst.
 const seInstall = () => cfg.installs.find((i) => i.source === "squareenix") ?? null;
 function versionLine(info) {
   if (!info) return "Checking…";
+  if (info.unpacking) return "Not finished: the install stopped while unpacking";
   if (!info.found) return "Not finished: no FFXiMain.dll yet";
   return `${info.version ? "Version " + info.version : "Installed"} · ${info.supported ? `build ${info.plays} · this app plays it` : `this app plays builds up to ${info.plays || "?"}, not this one`}`;
 }
@@ -1004,11 +1010,44 @@ async function ensureInstalls() {
   for (const i of cfg.installs) if (!installs[i.path]) refreshInstall(i.path).then(() => tab === "game" && render());
 }
 
+// The account an install is updated for (game-update.js), or null when it can't be: nobody plays it,
+// or it is some server's own client
+function updaterOf(inst) {
+  const users = usersOf(inst);
+  if (job || gameJob || !installs[inst.path]?.found || inst.source === "horizon" || inst.source === "cexi") return null;
+  if (!users.every(canUpdateGame)) return null;
+  return users.find((a) => a.id === selected) ?? users.find(isProv) ?? users[0] ?? null;
+}
+
+async function updateGame(inst) {
+  const a = updaterOf(inst);
+  if (!a) return;
+  busy("Checking for updates", "Asking PlayOnline for the newest version");
+  try {
+    const c = await invoke("game_update_check", { accountId: a.id });
+    idle();
+    if (c.current) {
+      toast(`The game files are up to date (${c.installed}).`, { kind: "ok" });
+    } else if (await ask(updateQuestion(a, c, usersOf(inst).filter((x) => x !== a)), "Update", false)) {
+      busy("Updating FINAL FANTASY XI", "");
+      const version = await invoke("game_update", { accountId: a.id });
+      toast(`The game files are up to date (${version}).`, { kind: "ok" });
+    }
+  } catch (err) {
+    if (err === "Stopped.") toast("The update stopped before it was done. Update again before you play.");
+    else oops(String(err));
+  }
+  idle();
+  await refreshInstall(inst.path);
+  render();
+}
+
 function renderGame() {
   const box = $("#game-body");
   const se = seInstall();
   const part = gameDefs?.partial || { downloaded: 0, unpacking: false };
-  const seStopped = !se && !gameJob && (part.downloaded > 0 || part.unpacking);
+  // an unpack that stopped leaves FFXiMain.dll, so its install may be listed already
+  const seStopped = !gameJob && (part.unpacking || (!se && part.downloaded > 0));
   const card = (inst) => {
     const info = installs[inst.path];
     const users = usersOf(inst);
@@ -1016,7 +1055,7 @@ function renderGame() {
     const p = mine ? job.progress : null;
     const unfinished = info && !info.found;
     return `<div class="card install" data-inst="${esc(inst.id)}">
-      <div class="title">${esc(inst.name)}</div>
+      <div class="title" translate="no">${esc(inst.name)}</div>
       <div class="sub">${esc(SOURCE_NAMES[inst.source] || "")}${inst.source === "mirror" && inst.origin ? ` · ${esc(inst.origin.replace(/^https?:\/\//, ""))}` : inst.source === "device" && inst.origin ? ` · ${esc(inst.origin)}` : ""}</div>
       ${mine
         ? `<div class="sub">${esc(p?.label || "Starting")}</div>
@@ -1029,6 +1068,7 @@ function renderGame() {
            <div class="actions">
              ${unfinished && ["mirror", "horizon", "cexi"].includes(inst.source) ? '<button class="primary" data-act="resume">Continue</button>' : ""}
              ${!unfinished && (inst.source === "horizon" || inst.source === "cexi") ? '<button class="secondary" data-act="resume">Check for updates</button>' : ""}
+             ${updaterOf(inst) ? '<button class="secondary" data-act="update">Update game</button>' : ""}
              ${unfinished && inst.source === "device" ? '<button class="primary" data-act="resume">Pick the folder again</button>' : ""}
              <button class="secondary" data-act="rename">Rename</button>
              <button class="secondary danger" data-act="remove">${inst.owned ? "Delete" : "Forget"}</button>
@@ -1048,15 +1088,17 @@ function renderGame() {
   } else if (seStopped) {
     seCard = `<div class="card"><div class="title">Finish installing from Square Enix</div>
         <div class="sub">The install stopped ${part.unpacking ? "while unpacking" : `at ${gb(part.downloaded)} of ${gb(gameDefs.download_bytes)}`}. It carries on from there.</div>
-        <div class="actions"><button class="primary" data-act="se-continue">Continue install</button><button class="secondary danger" data-act="se-discard">Discard what's downloaded</button></div></div>`;
+        <div class="actions"><button class="primary" data-act="se-continue">Continue install</button><button class="secondary danger" data-act="se-discard">${part.unpacking ? "Discard the install" : "Discard what's downloaded"}</button></div></div>`;
   }
   const free = gameDefs?.free_bytes;
+  // a stopped Square Enix install shows as the Continue card, not as a card of its own
+  const shown = cfg.installs.filter((i) => !(seStopped && i === se));
   box.innerHTML = `
     ${seCard}
-    ${cfg.installs.length ? cfg.installs.map(card).join("") : gameJob || seStopped ? "" : `<div class="card"><div class="title">No game on this phone yet</div><div class="sub">This app plays FINAL FANTASY XI from your own copy of the Windows game: download it from Square Enix, get a private server's client from its mirror, or copy one in from an SD card, a USB drive or the phone's storage.</div></div>`}
+    ${shown.length ? shown.map(card).join("") : gameJob || seStopped ? "" : `<div class="card"><div class="title">No game on this phone yet</div><div class="sub">This app plays FINAL FANTASY XI from your own copy of the Windows game: download it from Square Enix, get a private server's client from its mirror, or copy one in from an SD card, a USB drive or the phone's storage.</div></div>`}
     <div class="actions"><button class="primary" data-act="add" ${job || gameJob ? "disabled" : ""}>Add an install</button></div>
     ${free != null ? `<p class="note">${gb(free)} free on this phone.</p>` : ""}
-    ${se && !gameJob ? '<p class="note">Square Enix\'s install is kept up to date when you sign in. Others are never changed: a private server\'s client stays the build it is.</p>' : ""}`;
+    ${se && !gameJob ? '<p class="note">Square Enix\'s install is kept up to date when you sign in. Others change only when you update them here.</p>' : ""}`;
   $('[data-act="add"]', box).addEventListener("click", () => openAddInstall());
   $('[data-act="se-continue"]', box)?.addEventListener("click", askDownload);
   $('[data-act="se-discard"]', box)?.addEventListener("click", () => removeInstall({ id: "squareenix", name: "the download", source: "squareenix", owned: true, path: gameDefs.game }, true));
@@ -1064,8 +1106,9 @@ function renderGame() {
     const inst = cfg.installs.find((i) => i.id === el.dataset.inst);
     $('[data-act="stop"]', el)?.addEventListener("click", () => invoke("install_cancel", { id: inst.id }));
     $('[data-act="resume"]', el)?.addEventListener("click", () => runInstall(inst, false));
+    $('[data-act="update"]', el)?.addEventListener("click", () => updateGame(inst));
     $('[data-act="rename"]', el)?.addEventListener("click", async () => {
-      const name = prompt("Name of this install", inst.name);
+      const name = prompt(t("Name of this install"), inst.name);
       if (!name?.trim()) return;
       inst.name = name.trim();
       await save();
@@ -1330,8 +1373,11 @@ async function runDevice(inst, fresh) {
 async function removeInstall(inst, discard) {
   const users = usersOf(inst);
   const who = users.length ? ` ${users.map(label).join(", ")} will have no game until you choose another install for ${users.length === 1 ? "it" : "them"}.` : "";
-  const question = discard
-    ? `Discard the ${gb(gameDefs?.partial?.downloaded || 0)} downloaded so far? The install starts over next time.`
+  const part = gameDefs?.partial;
+  const question = discard && part?.unpacking
+    ? `Discard the unfinished install? Everything downloaded and unpacked so far (${gb(part.downloaded + part.unpacked)}) is deleted, and installing starts over next time.${who} Accounts, settings and addons stay.`
+    : discard
+    ? `Discard the ${gb(part?.downloaded || 0)} downloaded so far? The install starts over next time.`
     : inst.owned
       ? `Delete “${inst.name}” from this phone? It can't be undone: playing it again means installing it again.${who} Accounts, settings and addons stay.`
       : `Forget “${inst.name}”? Its folder stays where it is.${who}`;
@@ -1342,7 +1388,7 @@ async function removeInstall(inst, discard) {
     await save();
     return render();
   }
-  busy(discard ? "Discarding the download" : `Deleting ${inst.name}`, "");
+  busy(discard ? (part?.unpacking ? "Discarding the install" : "Discarding the download") : `Deleting ${inst.name}`, "");
   try {
     const freed = await invoke("install_remove", { id: inst.id });
     cfg.installs = cfg.installs.filter((i) => i.id !== inst.id);
@@ -1447,7 +1493,7 @@ function askFolder(title, note, value, done, cancel) {
 async function askDownload() {
   const left = gameDefs ? gameDefs.download_bytes - (gameDefs.partial?.downloaded || 0) : 0;
   const free = gameDefs?.free_bytes;
-  if (free != null && gameDefs && free < gameDefs.needed_bytes - (gameDefs.partial?.downloaded || 0))
+  if (free != null && gameDefs && free < gameDefs.needed_bytes)
     return oops(`Not enough room: the install needs ${gb(gameDefs.needed_bytes)} free and this phone has ${gb(free)}.`), false;
   if (left > 0 && !(await ask(`Download ${gb(left)} from Square Enix? It's large: use Wi-Fi. It goes on with the app in the background.`, "Download", false))) return false;
   installGame(null);
@@ -1658,7 +1704,7 @@ listen("addons-progress", ({ payload }) => {
 // the Mac's Command key and the PC's paths; and fx.txt's rows, the modern renderer's, which the
 // phone's renderer does not have (its effects are off). The same stores as the desktop's.
 const PHONE_SKIP = new Set(["window_mode", "window_width", "hardware_mouse", "gpu_probe", "cmd_ctrl", "gfx"]);
-const phoneRow = (r) => r.head || (r.src !== "fx" && !rowKeys(r).some((k) => PHONE_SKIP.has(k)));
+const phoneRow = (r) => r.head || r.type === "language" || (r.src !== "fx" && !rowKeys(r).some((k) => PHONE_SKIP.has(k)));
 function phoneSections() {
   return SECTIONS.map((s) => {
     const rows = s.rows.filter(phoneRow);
@@ -1675,7 +1721,7 @@ function renderSettings() {
   box.innerHTML = `
     <h2>Game</h2>
     <ul class="rows">${sections
-      .map((s) => `<li><button class="grow" data-section="${s.id}"><span class="title">${esc(s.title)}${changed(s) ? ' <span class="changed-dot"></span>' : ""}</span><span class="sub">${esc(s.rows.filter((r) => !r.head).map((r) => r.label).join(", "))}</span></button><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></li>`)
+      .map((s) => `<li><button class="grow" data-section="${s.id}"><span class="title">${esc(s.title)}${changed(s) ? ' <span class="changed-dot"></span>' : ""}</span><span class="sub">${esc(s.rows.filter((r) => !r.head).map((r) => t(r.label)).join(", "))}</span></button><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></li>`)
       .join("")}</ul>
     ${sections.some(changed) ? '<button class="secondary" data-act="reset-all" style="margin-top:12px">Reset all game settings</button>' : ""}
     <h2>About</h2>
@@ -1753,7 +1799,7 @@ function phoneSettingRow(r, redraw) {
   row.className = "set-row" + (rowChanged(r) ? " changed" : "");
   row.innerHTML = `<div class="set-top"><span class="set-label"></span><span class="set-ctl"></span><button class="set-reset" aria-label="Back to the default">↺</button></div><p class="set-hint"></p>`;
   $(".set-label", row).textContent = r.label;
-  $(".set-hint", row).textContent = (r.hint ? r.hint + " " : "") + `Default: ${defaultText(r)}.`;
+  $(".set-hint", row).textContent = r.type === "language" ? r.hint : (r.hint ? r.hint + " " : "") + `Default: ${defaultText(r)}.`;
   $(".set-reset", row).addEventListener("click", async () => (await resetRow(r), redraw()));
   const ctl = $(".set-ctl", row);
   const v = r.src ? fileValue(r) : cfg.game[r.key];
@@ -1762,6 +1808,8 @@ function phoneSettingRow(r, redraw) {
     const on = r.type === "hidebit" ? !v : !!v; // a menu item's switch: on is shown
     ctl.innerHTML = `<button class="switch ${on ? "on" : ""}" aria-label="${esc(r.label)}"></button>`;
     $(".switch", ctl).addEventListener("click", () => apply(r.type === "hidebit" ? (on ? 1 : 0) : r.src ? (on ? 0 : 1) : !on));
+  } else if (r.type === "language") {
+    ctl.append(languageSelect(() => (render(), redraw())));
   } else if (r.type === "select" || r.type === "fps") {
     const sel = document.createElement("select");
     sel.setAttribute("aria-label", r.label);
@@ -1818,6 +1866,7 @@ function phoneSettingRow(r, redraw) {
 // --- start ----------------------------------------------------------------------------------------------
 async function start() {
   cfg = await invoke("get_config");
+  i18n.set(cfg.language);
   invoke("list_art", { folder: "wallpapers" }).then((files) => {
     walls = [DEFAULT_WALL, ...files.filter((f) => f !== DEFAULT_WALL)].map(wallInfo).sort((x, y) => x.order - y.order);
   }).catch(() => {});

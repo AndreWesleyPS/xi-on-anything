@@ -389,6 +389,11 @@ static uint32_t g_cap_esp, g_cap_frame, g_cap_n;
 static uint32_t g_cap_at[32],
 	g_cap_nat; /* <path>.at: draws after which the target is dumped */
 static void cap_present(void);
+#ifdef XI_DUMP_TOOLS
+static void fxr_present(void);
+#else
+#define fxr_present() ((void)0)
+#endif
 static void water_flush(
 	void); /* the PC port's drawing mistakes (fix_water_layers, fix_button_rims) */
 static void fixes_frame(void);
@@ -1335,6 +1340,8 @@ typedef struct PackEntry {
 		 */
 		rh;
 #endif
+	/* from XI on Anything's own pack (d3d8_texture_pack_own) */
+	uint8_t own;
 } PackEntry;
 
 static PackEntry *g_pack;
@@ -1388,6 +1395,8 @@ static int pack_name(const char *name, unsigned long long *hash, uint32_t *w,
 	return ok && !strcmp(ext, "dds") && strlen(name) >= 16;
 }
 
+static int g_pack_own; /* the pack being read is XI on Anything's own */
+
 void d3d8_texture_pack(const char *dir)
 {
 	PlatDir *d = plat_dir_open(dir);
@@ -1431,12 +1440,20 @@ void d3d8_texture_pack(const char *dir)
 			fclose(gf);
 		e.sdf = (uint8_t)sdf;
 		e.hires = (uint8_t)(sdf || hr);
+		e.own = (uint8_t)g_pack_own;
 		g_pack[g_npack++] = e;
 		added++;
 	}
 	plat_dir_close(d);
 	rt_log("[recomp] textures: %u replacement%s from %s\n", added,
 	       added == 1 ? "" : "s", dir);
+}
+
+void d3d8_texture_pack_own(const char *dir)
+{
+	g_pack_own = 1;
+	d3d8_texture_pack(dir);
+	g_pack_own = 0;
 }
 
 /* A DDS file's texture: DXT1/3/5 only, every level in the file. NULL if it is not one. */
@@ -1607,6 +1624,11 @@ static GfxTex *source_texture(uint8_t *px, uint32_t n)
  */
 static int g_hires_glyphs = -1;
 static uint32_t g_pack_gen = 1;
+/*
+ * Font Textures and Vector Status Icons (Interface, modern.cfg font_textures
+ * and vector_icons). Off, the game's own images are drawn.
+ */
+static int g_font_textures = 1, g_vector_icons = 1;
 
 void d3d8_set_hires_glyphs(int on)
 {
@@ -1626,6 +1648,52 @@ int d3d8_hires_glyphs(void)
 	return g_hires_glyphs;
 }
 
+void d3d8_set_font_textures(int on)
+{
+	on = on != 0;
+	if (on != g_font_textures) {
+		UI_FLUSH(D3D8_UB_STATE);
+		PB_FLUSH();
+		g_font_textures = on, ++g_pack_gen;
+	}
+}
+
+int d3d8_font_textures(void)
+{
+	return g_font_textures;
+}
+
+int d3d8_vector_icons(void)
+{
+	return g_vector_icons;
+}
+
+void d3d8_set_vector_icons(int on)
+{
+	on = on != 0;
+	if (on == g_vector_icons)
+		return;
+	d3dw_sync_at("d3d8_set_vector_icons");
+	UI_FLUSH(D3D8_UB_STATE);
+	PB_FLUSH();
+	g_vector_icons = on, ++g_pack_gen;
+	/*
+	 * The source's replacements are picked as a texture goes up, so the
+	 * small ones go up again at their next draw.
+	 */
+	for (uint32_t i = 1; i < g_nobjs; ++i) {
+		Obj *t = OBJ_AT(i);
+		Obj *s;
+
+		if (t->kind != O_TEXTURE || !t->gpu || !t->nsubs ||
+		    t->width > SOURCE_MAX || t->height > SOURCE_MAX)
+			continue;
+		s = obj(t->subs[0]);
+		if (s && s->mem && !gpu_owned(s))
+			s->dirty = 1, t->dirty = 1;
+	}
+}
+
 /*
  * The pack's entry for a w x h texture of this hash, loaded: a distance-field
  * one first, where the back end draws them, then the others; High Res Glyphs
@@ -1643,7 +1711,8 @@ static PackEntry *pack_pick(uint64_t hash, uint32_t w, uint32_t h)
 		PackEntry *e = &g_pack[n % g_npack];
 
 		if ((n < g_npack) != (e->sdf != 0) || (e->sdf && !sdf_ok) ||
-		    (e->hires && !hires))
+		    (e->hires && !hires) ||
+		    (e->own && !e->hires && !g_font_textures))
 			continue;
 		if (e->hash != hash || e->w != w || e->h != h)
 			continue;
@@ -1682,7 +1751,7 @@ static GfxTex *texture_replacement(Obj *t, const Obj *level0, uint32_t *pad,
 	if (g_texlog < 0)
 		g_texlog = getenv("FFXI_TEXLOG") &&
 			   getenv("FFXI_TEXLOG")[0] == '1';
-	int sourced = g_source && t->width <= SOURCE_MAX &&
+	int sourced = g_source && g_vector_icons && t->width <= SOURCE_MAX &&
 		      t->height <= SOURCE_MAX;
 	if (t->kind != O_TEXTURE || (!g_npack && !g_texlog && !sourced))
 		return NULL;
@@ -3761,6 +3830,7 @@ static void present_back(Guest *g)
 	dis_present();
 	g_btn_shadows = 0, g_halo_src = g_halo_low = g_halo_low_tex = 0;
 	cap_present();
+	fxr_present();
 	scene_present();
 	ui_present();
 	lc_present();
@@ -3947,6 +4017,7 @@ static void IDirect3DDevice8_Present(Guest *g)
 	dis_present();
 	g_btn_shadows = 0, g_halo_src = g_halo_low = g_halo_low_tex = 0;
 	cap_present();
+	fxr_present();
 	scene_present();
 	ui_present();
 	lc_present();
@@ -9288,6 +9359,10 @@ static void cap_dump_target(uint32_t n)
 	free(px);
 }
 
+#ifdef XI_DUMP_TOOLS
+#include "d3d8_fxrec.inc"
+#endif
+
 static void cap_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
 		     uint32_t n, uint32_t up_data, uint32_t up_stride)
 {
@@ -9302,9 +9377,11 @@ static void cap_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
 	const uint32_t *crs = g_dev.cur.rs;
 	const uint32_t *ct = g_dev.cur.tss[0];
 	fprintf(f,
-		" atest %u func %u ref %u blend %u %u/%u op %u tss0 c%u(%x,%x) a%u(%x,%x) tss1 c%u",
+		" atest %u func %u ref %u blend %u %u/%u op %u tss0 c%u(%x,%x) a%u(%x,%x) tss1 c%u(%x,%x) a%u tex1 %08x tf %08x",
 		crs[15], crs[25], crs[24], crs[27], crs[19], crs[20], crs[171],
-		ct[1], ct[2], ct[3], ct[4], ct[5], ct[6], g_dev.cur.tss[1][1]);
+		ct[1], ct[2], ct[3], ct[4], ct[5], ct[6], g_dev.cur.tss[1][1],
+		g_dev.cur.tss[1][2], g_dev.cur.tss[1][3], g_dev.cur.tss[1][4],
+		g_dev.cur.tex[1], crs[60]);
 	Obj *t = obj(g_dev.cur.tex[0]);
 	if (t)
 		fprintf(f, " tex %08x %ux%u fmt %u filt %u/%u",
@@ -9418,6 +9495,13 @@ static struct {
 		st_game_shadows;
 	GfxScene wcam; /* the scene renderer's camera this scene (d3d8_world_scene): the stand-in when the game gave none */
 	GfxTex *wcam_rt; /* the target it drew into (NULL: none this scene) */
+	/*
+	 * The frame wcam was taken in. The frame's first walk sets it, and
+	 * the zone's walk if it came later. The characters are drawn in
+	 * batches after the zone, each with its own fog. Taking the last
+	 * walk's made the effects' fog jump between them from frame to frame.
+	 */
+	uint32_t wcam_frame;
 	/* the trace (scene_trace): what each of the last frames did with the world's scene */
 	uint32_t frame, tr_late, tr_draws, tr_targets;
 	char tr_why;
@@ -9620,6 +9704,18 @@ static void scene_finish(const char *why)
 		memcpy(sc->fog, g_scene.wcam.fog, sizeof sc->fog);
 		g_scene.cam_rank = 1;
 	}
+	/*
+	 * The fog comes from the zone, as the scene renderer drew it, whichever
+	 * of the game's draws gave the camera. Which draw that is depends on
+	 * the view, and each has its own fog range.
+	 */
+	if (g_scene.draws && !g_scene.done && g_scene.cam_rank &&
+	    g_scene.wcam_rt && g_scene.wcam_rt == g_scene.rt) {
+		GfxScene *sc = &g_scene.s;
+
+		memcpy(sc->fogcolor, g_scene.wcam.fogcolor, 16);
+		memcpy(sc->fog, g_scene.wcam.fog, sizeof(sc->fog));
+	}
 	/* a camera from this scene's own draws (cam_rank), not one kept from an earlier scene: first person by day
      * finds none, and the effects ran on the last third-person view for as long as it lasted (#106) */
 	if (g_scene.draws && !g_scene.done && g_scene.cam_rank &&
@@ -9711,8 +9807,16 @@ static void scene_note(GfxDraw *d)
          * nameplates and floating text there, blended, before it draws the scene onto the back buffer;
          * the effects go under them, not over. (Not the probe's own screen-space quads there, which
          * are opaque - and textured, some frames.) */
+		/*
+		 * In the scene's own target the nameplates test depth. A
+		 * blended screen-space quad that does not comes in the middle
+		 * of the world now and then. Ending the scene there left the
+		 * rest of the world unfogged for those frames, and the water,
+		 * walls and decorations flickered with it.
+		 */
 		else if (d->vs.rhw && c == g_scene.rt &&
-			 (g_dev.rt == g_dev.backbuffer || d->pipe.blend))
+			 (g_dev.rt == g_dev.backbuffer ||
+			  (d->pipe.blend && d->depth.zenable)))
 			scene_finish("interface");
 		/*
 		 * Effects over the world (flames, glows, spells): blended, no
@@ -10834,6 +10938,11 @@ static void draw_packet_now(uint32_t prim, uint32_t count, uint32_t start,
 	if (g_cap)
 #endif
 		cap_draw(d, prim, count, first, nverts, up_data, up_stride);
+#ifdef XI_DUMP_TOOLS
+	if (g_fxr)
+		fxr_draw(d, prim, count, start, indices, index_size, up_data,
+			 up_stride);
+#endif
 	g_u_mutated = 0;
 	if (g_ui_clip && d->vs.rhw &&
 	    (!ui_clip_axis(d, 0, g_ui_clip_box[0], g_ui_clip_box[2]) ||
@@ -13082,6 +13191,35 @@ uint32_t d3d8_world_vmem(uint32_t iface, uint32_t *size)
 	return mem;
 }
 
+#ifdef XI_ZONE_DUMP
+uint32_t d3d8_world_texmem(uint32_t iface, uint32_t max, uint32_t *format,
+			   uint32_t *width, uint32_t *height, uint32_t *bytes)
+{
+	Obj *t, *s = NULL;
+
+	d3dw_sync_at("d3d8_world_texmem");
+	t = obj(iface);
+	if (!t || t->kind != O_TEXTURE || !t->nsubs)
+		return 0;
+	for (uint32_t i = 0; i < t->nsubs; ++i) {
+		Obj *l = obj(t->subs[i]);
+
+		if (!l || !l->mem)
+			continue;
+		s = l;
+		if (l->width <= max && l->height <= max)
+			break;
+	}
+	if (!s)
+		return 0;
+	*format = s->format;
+	*width = s->width;
+	*height = s->height;
+	*bytes = s->size;
+	return s->mem;
+}
+#endif
+
 GfxBuf *d3d8_world_ibuf(uint32_t iface, uint32_t *size, uint32_t *index_size)
 {
 	d3dw_sync_at(
@@ -13103,7 +13241,8 @@ GfxBuf *d3d8_world_ibuf(uint32_t iface, uint32_t *size, uint32_t *index_size)
  * Only a stand-in: taken over the game's camera whenever this drew first, the effects' camera and fog changed with the
  * order of the frame's draws, from frame to frame - a strobe. */
 void d3d8_world_scene(const float view[16], const float proj[16],
-		      const uint32_t vp[6], uint32_t zone_items)
+		      const uint32_t vp[6], uint32_t zone_items,
+		      const float *zone_fog)
 {
 	d3dw_sync_at(
 		"d3d8_world_scene"); /* (the device's state is the worker's while it runs) */
@@ -13136,6 +13275,9 @@ void d3d8_world_scene(const float view[16], const float proj[16],
 	if (g_scene.done)
 		return;
 	g_scene.draws++;
+	if (g_scene.wcam_rt == c && g_scene.wcam_frame == g_scene.frame &&
+	    !zone_fog)
+		return;
 	const uint32_t *rs = g_dev.cur.rs;
 	GfxScene *w = &g_scene.wcam;
 	memcpy(w->proj, proj, 64);
@@ -13145,7 +13287,15 @@ void d3d8_world_scene(const float view[16], const float proj[16],
 	color4(w->fogcolor, rs[34]);
 	w->fog[0] = u2f(rs[36]), w->fog[1] = u2f(rs[37]),
 	w->fog[2] = rs[28] ? 1.0f : 0.0f;
+	/* the device's fog is what the last draw left, not the zone's */
+	if (zone_fog) {
+		w->fog[0] = zone_fog[0];
+		w->fog[1] = zone_fog[1];
+		w->fog[2] = 1.0f;
+		memcpy(w->fogcolor, zone_fog + 2, 12);
+	}
 	g_scene.wcam_rt = c;
+	g_scene.wcam_frame = g_scene.frame;
 }
 
 int d3d8_world_begin(uint32_t vp[6], uint32_t game_vp[6])

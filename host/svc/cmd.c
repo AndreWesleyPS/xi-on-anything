@@ -389,9 +389,10 @@ static int host_command(const char *line)
 		 * Windower: bind key [up] command
 		 */
 		int arg = 1, up = 0;
-		if (!strcasecmp(w[arg], "down"))
+
+		if (!dbl && !strcasecmp(w[arg], "down"))
 			++arg;
-		else if (!strcasecmp(w[arg], "up"))
+		else if (!dbl && !strcasecmp(w[arg], "up"))
 			up = 1, ++arg;
 		if (arg >= n)
 			return chatf("usage: bind <key> <command>"), 1;
@@ -507,6 +508,9 @@ static int host_command(const char *line)
 	}
 	if (dbl && !strcasecmp(c, "wait"))
 		return 1; /* only for scripts and send_command chains */
+	/* Windower addons bind a key to "block" to keep it from the game. */
+	if (dbl && !strcasecmp(c, "block"))
+		return 1;
 	for (int i = 0; i < g_nwords; ++i)
 		if (!strcasecmp(c, g_words[i].word) &&
 		    g_words[i].fn(line, dbl))
@@ -515,6 +519,13 @@ static int host_command(const char *line)
 }
 
 /* --- routing -------------------------------------------------------------- */
+
+static int g_typed_text;
+
+void xi_cmd_typed_text(int on)
+{
+	g_typed_text = on;
+}
 
 int xi_command(const char *in, int mode, int injected)
 {
@@ -529,7 +540,7 @@ int xi_command(const char *in, int mode, int injected)
 		return 1;
 	}
 	/* Aliases match the first word. */
-	{
+	if (!g_typed_text || injected) {
 		char first[256];
 		size_t k = 0;
 		while (line[k] && line[k] != ' ' && k + 1 < sizeof first)
@@ -550,7 +561,7 @@ int xi_command(const char *in, int mode, int injected)
 			return 1;
 		}
 	}
-	if ((line[0] == '/') && host_command(line))
+	if ((!g_typed_text || injected) && line[0] == '/' && host_command(line))
 		return 1;
 
 	struct xi_event e;

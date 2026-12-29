@@ -929,6 +929,11 @@ void rt_poison_off(Guest *g, uint32_t at, unsigned int reg, uint32_t got)
 }
 #endif
 
+RtYield rt_get_yield(void)
+{
+	return g_yield;
+}
+
 void rt_safepoint(void)
 {
 	if (g_yield)

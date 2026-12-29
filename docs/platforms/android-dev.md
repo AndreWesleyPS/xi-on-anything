@@ -139,7 +139,8 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
   safe area's pixels (beside a camera cutout) within a pixel budget (about 2.4 MP on a phone, 4 MP
   on a tablet or a Fold's inner screen; `FFXI_MAX_PIXELS` overrides it), and the interface at about a
   dp a pixel. It follows window changes, such as a Fold opened or closed. The frame is presented into
-  the safe area and the pointer is mapped to match.
+  the safe area and the pointer is mapped to match. The safe area leaves out only a camera
+  cutout, not the navigation bar or the back gesture's strips (`GameActivity.createSDLSurface`).
 - **Touch controls:** `host/touch.c`, from the sign-in screen on. It is SDL's virtual gamepad, so
   the game sees an Xbox pad.
   - A floating left stick, a drag elsewhere for the camera, PlayStation-shaped face buttons, the
@@ -154,7 +155,7 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
 - **Controller sticks:** Config > Gamepad's Sticks rows say which of the controller's own axes each
   stick axis is (`host/padmap.c`), for a controller SDL reads wrong (a handheld's built-in sticks).
   - Select a row and push that stick right or down, or pick the axis with left and right. Back
-    cancels. Button rows record the next button pressed.
+    cancels. Button rows record the next button pressed, on the controller or the touch controls.
   - The game ignores the controller while a row records.
   - The result is an SDL gamepad mapping, applied at once and kept in `gamepads.txt` in the data
     folder.
