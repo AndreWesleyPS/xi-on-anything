@@ -187,6 +187,7 @@ static id<MTLDevice> made(int kind, const char *what)
 }
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
+const struct gfx_share *gfx_share;
 static SDL_MetalView g_view;
 static int g_bc; /* the GPU samples BC (DXT): every Mac, and M-series iPads */
 static struct {
@@ -11561,6 +11562,10 @@ static id<MTLTexture> up_tex(GfxTex *t, MTLTextureUsage extra)
 static void up_sync(GfxTex *bb)
 {
 	static int defaults;
+	static float shown_was = 1.0f;
+	float shown = bb && gfx_share ? gfx_share->scale(bb->w, bb->h) : 1.0f;
+	/* the whole frame is drawn small, so there is nothing to scale up */
+	int small = shown < 0.999f;
 
 	/*
 	 * Anti-aliasing: FXAA (aa) at render scale 1, MetalFX's temporal below
@@ -11576,8 +11581,10 @@ static void up_sync(GfxTex *bb)
 		}
 	}
 	int mode = g_fxs.upscale >= 1.5f ? 2 : g_fxs.upscale >= 0.5f ? 1 : 0;
-	float scale = gfx_render_scale();
+	float scale = small ? 1.0f : gfx_render_scale();
 
+	if (small)
+		mode = 0;
 	if (mode == 2 && scale >= 0.999f && g_fxs.upscale_native < 0.5f)
 		mode = 0;
 	/*
@@ -11595,8 +11602,15 @@ static void up_sync(GfxTex *bb)
 	    up_lib())
 		mode = 3;
 	uint32_t ow = bb ? bb->w : 0, oh = bb ? bb->h : 0;
-	uint32_t iw = (uint32_t)(ow * scale + 0.5f) & ~1u,
-		 ih = (uint32_t)(oh * scale + 0.5f) & ~1u;
+	float size = small ? shown : scale;
+	uint32_t iw = (uint32_t)(ow * size + 0.5f) & ~1u,
+		 ih = (uint32_t)(oh * size + 0.5f) & ~1u;
+	if (shown != shown_was) {
+		fprintf(stderr, "[recomp] gfx: shown at %ux%u\n", iw, ih);
+		gfx_up_reset("the shown size changed");
+		g_up.prev_serial = 0;
+		shown_was = shown;
+	}
 	if (iw < 64 || ih < 64 || iw > 8192 || ih > 8192)
 		mode = 0;
 	if (mode != g_up.mode ||
@@ -11631,9 +11645,10 @@ static void up_sync(GfxTex *bb)
 	gfx_up_jitter(g_up.jit);
 	int remade = 0;
 	for (GfxTex *t = g_targets; t; t = t->next_target) {
-		int want = mode && t != bb && t->world_seen &&
-			   t->type == GFX_TEX_2D && t->levels == 1 &&
-			   t->w == g_up.world_w && t->h == g_up.world_h;
+		int world = t != bb && t->world_seen && t->w == g_up.world_w &&
+			    t->h == g_up.world_h;
+		int want = (small ? world || t == bb : mode && world) &&
+			   t->type == GFX_TEX_2D && t->levels == 1;
 		uint32_t pw = want ? iw : t->w, ph = want ? ih : t->h;
 		if (want == t->virt && t->tex.width == pw &&
 		    t->tex.height == ph)
@@ -14211,8 +14226,20 @@ void gfx_present(GfxTex *bb)
 #if !TARGET_OS_IPHONE
 			bench_setup();
 			int covered_shown = 0;
+			uint64_t share_id = 0;
+			int shared = 0;
 
-			if (bench_skip()) {
+			if (gfx_share) {
+				gfx_cpu_enter(GFX_CPU_ACQUIRE);
+				out = (id<MTLTexture>)gfx_share->target(
+					g_dev, (uint32_t)bb->tex.width,
+					(uint32_t)bb->tex.height, &share_id);
+				gfx_cpu_leave(GFX_CPU_ACQUIRE);
+				shared = out != nil;
+			}
+			if (shared) {
+				gfx_present_holds = 0;
+			} else if (bench_skip()) {
 				out = bench_target();
 				gfx_present_holds = 0;
 			} else {
@@ -14370,6 +14397,12 @@ void gfx_present(GfxTex *bb)
 					[cmd() presentDrawable:drawable];
 				else if (drawable)
 					present_at(drawable, gfx_present_at_ns);
+				if (shared)
+					[cmd() addCompletedHandler:^(
+						       id<MTLCommandBuffer> c) {
+						(void)c;
+						gfx_share->ready(share_id);
+					}];
 #endif
 				bb->used = g_serial;
 			}

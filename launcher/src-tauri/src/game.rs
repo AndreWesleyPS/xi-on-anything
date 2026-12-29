@@ -3,7 +3,7 @@
 //! output to the window and a log file.
 
 use crate::config::{Account, LauncherConfig};
-use crate::{addons, discord, gamever, installer, lsb, provider};
+use crate::{addons, discord, gamever, installer, lsb, provider, wall};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Serialize, Clone)]
 pub struct GameState {
     pub account_id: String,
-    /// "idle", "updating", "signing-in", "running", "exited" or "error"
+    /// "idle", "updating", "signing-in", "running", "loaded", "exited" or "error"
     pub state: &'static str,
     pub message: String,
 }
@@ -29,6 +29,7 @@ pub struct GameState {
 pub struct Running {
     games: Mutex<HashMap<String, Game>>,
     preparing: Mutex<()>,
+    pub wall: wall::Wall,
 }
 
 #[derive(Default)]
@@ -41,6 +42,8 @@ struct Game {
     alone: bool,
     /// the account's name, when it is a provider's
     provided: Option<String>,
+    /// it was started to show in the shared window (wall.rs)
+    on_wall: bool,
 }
 
 impl Running {
@@ -67,6 +70,11 @@ impl Running {
     /// Whether another account's host64 is running.
     fn others(&self, account_id: &str) -> bool {
         self.games.lock().unwrap().iter().any(|(id, g)| id != account_id && g.child.is_some())
+    }
+
+    /// Whether a game is running that shows in the shared window.
+    pub fn on_wall(&self) -> bool {
+        self.games.lock().unwrap().values().any(|g| g.on_wall)
     }
 
     /// Whether this account's game can run beside the ones there are. `alone`: its client cannot
@@ -160,7 +168,7 @@ fn steps_aside(cfg: &LauncherConfig) -> bool {
 /// Hides the launcher, or brings it back.
 /// On macOS it also leaves the Dock while hidden, so the game's is the only icon there.
 #[cfg_attr(mobile, allow(unused_variables))]
-fn show_window(app: &AppHandle, show: bool) {
+pub fn show_window(app: &AppHandle, show: bool) {
     #[cfg(target_os = "macos")]
     {
         let policy = if show { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
@@ -507,10 +515,14 @@ fn launch_desktop(app: AppHandle, running: Arc<Running>, cfg: LauncherConfig, pa
         let id = req.account.id.clone();
         let result = run(&app, &running, &cfg, &paths, req);
         discord::end_play(&id);
-        // the launcher does not come up over a game still being played
+        // the launcher does not come up over a game still being played, or a shared window
         if running.finish(&id) {
-            show_window(&app, true);
+            running.wall.idle();
+            if !running.wall.is_open() {
+                show_window(&app, true);
+            }
         }
+        wall::changed(&app, &running);
         match result {
             Ok(msg) => state(&app, &id, "exited", msg),
             Err(msg) => state(&app, &id, "error", msg),
@@ -519,7 +531,7 @@ fn launch_desktop(app: AppHandle, running: Arc<Running>, cfg: LauncherConfig, pa
     Ok(())
 }
 
-fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, req: LaunchRequest) -> Result<String, String> {
+fn run(app: &AppHandle, running: &Arc<Running>, cfg: &LauncherConfig, paths: &Paths, req: LaunchRequest) -> Result<String, String> {
     let account = &req.account;
     let id = account.id.as_str();
     if running.preparing.try_lock().is_err() {
@@ -590,6 +602,17 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
     if cfg.game.gpu_probe {
         cmd.env("FFXI_PROBE", "gpu");
     }
+    let on_wall = match shared_window(cfg, &host).map(|p| wall::open(app, running, &p, &paths.log_dir.join("wall.log"))) {
+        Some(Ok(())) => true,
+        Some(Err(e)) => {
+            log_line(app, &log, &format!("No shared window: {e}"));
+            false
+        }
+        None => false,
+    };
+    if on_wall {
+        cmd.env("FFXI_WALL", wall::place(id));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -606,6 +629,9 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
         thread::spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 log_line(&app, &log, &line);
+                if line == "[recomp] loaded" {
+                    state(&app, &account_id, "loaded", "");
+                }
                 if let Some(answers) = &answers {
                     relay_line(&account_id, &line, answers.clone());
                 }
@@ -615,8 +641,10 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
     let child = Arc::new(Mutex::new(child));
     if let Some(game) = running.games.lock().unwrap().get_mut(id) {
         game.child = Some(child.clone());
+        game.on_wall = on_wall;
     }
     drop(preparing);
+    wall::changed(app, running);
     state(app, id, "running", format!("Playing as {}", account.name_or_login()));
     if steps_aside(cfg) {
         show_window(app, false);
@@ -643,8 +671,36 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
     match status.code() {
         Some(0) => Ok("The game exited.".into()),
         Some(c) => Err(format!("The game exited with code {c}. The log is at {}.", log_path.display())),
+        None if crashed(&status) => Err(format!("The game crashed. The log is at {}.", log_path.display())),
         None => Ok("The game was stopped.".into()),
     }
+}
+
+/// The program of the shared window, when this game goes in one.
+fn shared_window(cfg: &LauncherConfig, host: &Path) -> Option<PathBuf> {
+    if cfg.one_window && cfg.accounts.len() > 1 {
+        wall::program(host)
+    } else {
+        None
+    }
+}
+
+/// Whether an account's games can share a window: its client has one to show them in.
+pub fn can_share_window(cfg: &LauncherConfig, paths: &Paths, account: &Account) -> bool {
+    let host = ensure_client(cfg, account).ok().map(|h| h.unwrap_or_else(|| paths.host.clone()));
+    host.is_some_and(|h| wall::program(&h).is_some())
+}
+
+/// Whether a fault ended the program, and not someone who stopped it.
+#[cfg(unix)]
+pub fn crashed(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().is_some_and(|s| ![libc::SIGHUP, libc::SIGINT, libc::SIGKILL, libc::SIGTERM].contains(&s))
+}
+
+#[cfg(not(unix))]
+pub fn crashed(_: &std::process::ExitStatus) -> bool {
+    false
 }
 
 /// The passwords and code typed for a sign-in, as the provider gets them.
@@ -742,7 +798,17 @@ fn ensure_client(cfg: &LauncherConfig, account: &Account) -> Result<Option<PathB
 
 pub fn stop(running: &Running, account_id: &str) {
     if let Some(child) = running.games.lock().unwrap().get(account_id).and_then(|g| g.child.as_ref()) {
+        running.wall.closing(account_id);
         let _ = child.lock().unwrap().kill();
+    }
+}
+
+/// The shared window was closed, and its games go with it.
+pub fn stop_on_wall(running: &Running) {
+    for game in running.games.lock().unwrap().values().filter(|g| g.on_wall) {
+        if let Some(child) = &game.child {
+            let _ = child.lock().unwrap().kill();
+        }
     }
 }
 
@@ -773,6 +839,16 @@ mod tests {
 
     fn paths() -> Paths {
         Paths { config_dir: "cfg".into(), log_dir: "log".into(), host: "host64".into(), base_registry: "ffxi.reg".into() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fault_is_a_crash_and_a_stop_is_not() {
+        let ended = |signal: &str| std::process::Command::new("sh").args(["-c", &format!("kill -{signal} $$")]).status().unwrap();
+        assert!(crashed(&ended("SEGV")));
+        assert!(crashed(&ended("ABRT")));
+        assert!(!crashed(&ended("KILL")));
+        assert!(!crashed(&ended("TERM")));
     }
 
     #[cfg(unix)]

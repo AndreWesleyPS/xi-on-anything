@@ -650,6 +650,22 @@ static int audio_open_direct(void)
 }
 
 #endif
+static int g_muted;
+
+void dsound_mute(int on)
+{
+	if (on == g_muted)
+		return;
+	g_muted = on;
+	if (g_stream)
+		SDL_SetAudioStreamGain(g_stream, on ? 0.0f : 1.0f);
+}
+
+int dsound_muted(void)
+{
+	return g_muted;
+}
+
 static int audio_open(void)
 {
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -674,6 +690,7 @@ static int audio_open(void)
 		       SDL_GetError());
 		return 0;
 	}
+	SDL_SetAudioStreamGain(g_stream, g_muted ? 0.0f : 1.0f);
 	SDL_ResumeAudioStreamDevice(g_stream);
 	return 1;
 }

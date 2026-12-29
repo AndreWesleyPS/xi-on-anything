@@ -186,6 +186,9 @@
 #include "mod_list.h"
 #include "svc/mods.h"
 #include "svc/xi.h"
+#ifdef XI_WALL
+#include "wall/wall_game.h"
+#endif
 #ifdef __SWITCH__
 #include "../platforms/switch/nx_bridge.h"
 #elif defined(__EMSCRIPTEN__)
@@ -2181,6 +2184,25 @@ static void web_life(void)
 #endif
 
 /*
+ * Tell the launcher once this game has loaded, so that it can start the next
+ * one: two seconds of frames in a row with no long wait between them.
+ */
+static void loaded_frame(void)
+{
+	static uint64_t steady, last;
+	uint64_t now = life_now_ns();
+
+	if (!last || now - last > 250000000ull)
+		steady = now;
+	last = now;
+	if (now - steady < 2000000000ull)
+		return;
+	puts("[recomp] loaded");
+	fflush(stdout);
+	life_remove(LIFE_FRAME, loaded_frame);
+}
+
+/*
  * The built-in frame steps (svc/life.h), in order. Mods place theirs among
  * them by order: LIFE_ORDER_NORMAL runs after the addon host's frame.
  */
@@ -2222,6 +2244,7 @@ static const struct {
 	{ LIFE_ORDER_UI, "cexi", cexi_frame },
 	{ LIFE_ORDER_UI, "shadow focus", shadow_focus },
 	{ LIFE_ORDER_UI, "addons", addons_life },
+	{ LIFE_ORDER_LATE, "loaded", loaded_frame },
 	{ LIFE_ORDER_LATE, "discord", discord_frame },
 	{ LIFE_ORDER_LATE, "watermark", watermark_life },
 #ifdef FFXI_WII
@@ -2625,6 +2648,9 @@ int main(int argc, char **argv)
 {
 #ifdef FFXI_WII
 	xi_levers_boot();
+#endif
+#ifdef XI_WALL
+	wall_game_init();
 #endif
 	for (int i = 1; i < argc; ++i)
 		if (!strcmp(argv[i], "--features")) {

@@ -70,6 +70,10 @@ let gameDefaults = null;
 let paths = null;
 const installs = {}; // game_path -> install_info
 const runtimes = {}; // game_path -> client_status (the recompiled client's runtime version)
+let wall = { open: false, games: false }; // the window that shows several games (wall.rs)
+const shareable = {}; // account id -> whether its client has that window
+let wallRestart = null; // the account the window asked to start again, until its game runs
+let groupRun = null; // the group being started: { id, left: ids, now: id, at, size, timer }
 const pending = {}; // account id -> passwords typed in the form but not remembered
 
 // --- accounts ---------------------------------------------------------------------------------------
@@ -294,6 +298,8 @@ function render() {
   }
   moveCards(row, was);
   renderList(a);
+  renderGroups();
+  renderWall(a);
   $("#acct-label").textContent = a ? label(a) : t("Welcome");
   $("#acct-edit").hidden = !a || phase === "busy";
   $("#acct-kind").textContent = a ? kindName(a) : "";
@@ -394,6 +400,14 @@ function renderList(a) {
   nameAndKind($("#ready-who"), a, " on ");
 }
 
+// "Show all games in one window", for two accounts or more. Its button opens the window again after
+// it was closed: the games left it for windows of their own.
+function renderWall(a) {
+  $("#one-window").hidden = !IS_MAC || cfg.accounts.length < 2 || !a || !(shareable[a.id] || wall.games);
+  $("#one-window-on").checked = !!cfg.one_window;
+  $("#one-window-open").hidden = wall.open || !wall.games;
+}
+
 function renderSelect(a) {
   const askPw = !a.password_saved && !pending[a.id]?.password;
   const second = secondPassword(a);
@@ -458,6 +472,7 @@ async function refreshInstall(a) {
   // what was read last time shows at once; the hash of the game's files is read in the background
   const path = a.game_path;
   installs[path] = await invoke("install_info", { gamePath: path });
+  if (IS_MAC) shareable[a.id] = await invoke("wall_supported", { accountId: a.id }).catch(() => false);
   render();
   // may ask GitHub for main's runtime.json, so it fills in after
   runtimes[a.game_path] = await invoke("client_status", { gamePath: a.game_path }).catch(() => undefined);
@@ -480,6 +495,8 @@ function leave() {
 
 async function pick(id) {
   if (phase === "ready" && id !== selected) leave(); // another account: its session goes
+  if (wallRestart && id !== wallRestart) restartFailed(wallRestart, false);
+  if (groupRun && id !== groupRun.now) groupRun = null; // the player chose another account
   if (id !== selected) replay($(".who"), "swap");
   selected = id;
   phase = "select";
@@ -496,7 +513,7 @@ function busy(title, line) {
   allowCancel(false);
   phase = "busy";
   $("#busy-title").textContent = title;
-  $("#busy-right").textContent = "";
+  $("#busy-right").textContent = groupRun ? `${groupRun.at} of ${groupRun.size}` : "";
   $("#busy-line").textContent = line || "";
   showUpdate(null);
   render();
@@ -596,6 +613,8 @@ async function signIn(otp) {
   } catch (err) {
     phase = "select";
     setError(String(err));
+    restartFailed(a.id);
+    if (groupFailed(a, String(err))) return;
   }
   $("#ask-password").value = "";
   $("#ask-second-password").value = "";
@@ -618,8 +637,190 @@ async function play(otp) {
     phase = "ready";
     setError(String(err));
     render();
+    restartFailed(a.id);
+    groupFailed(a, String(err));
   }
 }
+
+// --- groups: accounts that start together -----------------------------------------------------------
+const members = (g) => cfg.accounts.filter((x) => g.accounts.includes(x.id));
+
+function renderGroups() {
+  $("#groups").hidden = cfg.accounts.length < 2;
+  $("#groups-hint").hidden = cfg.groups.length > 0;
+  $("#group-list").replaceChildren(...cfg.groups.map((g) => {
+    const row = document.createElement("div");
+    row.className = "group-row";
+    row.innerHTML = '<span class="group-text"><b translate="no"></b><small translate="no"></small></span><button type="button" class="button">Edit</button><button type="button" class="button primary">Play</button>';
+    row.querySelector("b").textContent = g.name;
+    const text = row.querySelector("small");
+    text.textContent = members(g).map(label).join(", ");
+    const [edit, start] = row.querySelectorAll("button");
+    edit.addEventListener("click", () => openGroup(g));
+    const loading = groupRun?.id === g.id && phase === "select" && cfg.accounts.find((x) => x.id === groupRun.now && playing.has(x.id));
+    if (loading) {
+      text.translate = true;
+      text.textContent = `Waiting for ${label(loading)} to load, ${groupRun.at} of ${groupRun.size}`;
+      start.textContent = "Stop";
+      start.addEventListener("click", stopGroup);
+      return row;
+    }
+    start.disabled = phase !== "select" || !!groupRun || members(g).every((x) => playing.has(x.id));
+    start.addEventListener("click", () => playGroup(g));
+    return row;
+  }));
+}
+
+// One game starts at a time, each once the one before it has loaded, as several loading at once
+// slow each other down. A game that never says so holds the rest up for a minute. The launcher stops to ask for a
+// password or a code it does not have. An account that fails is named, and the rest still start.
+function playGroup(g) {
+  if (phase !== "select" || groupRun) return;
+  const left = members(g).map((x) => x.id).filter((id) => !playing.has(id));
+  groupRun = { id: g.id, left, now: null, at: 0, size: left.length };
+  nextInGroup();
+}
+async function nextInGroup() {
+  const run = groupRun;
+  if (!run || run.now || phase === "busy") return;
+  const id = run.left.shift();
+  if (!id) return stopGroup();
+  run.at++;
+  if (playing.has(id) || !cfg.accounts.some((x) => x.id === id)) return nextInGroup();
+  run.now = id;
+  await pick(id);
+  if (groupRun !== run || phase !== "select") return;
+  if (account().otp_required || !$("#ask-passwords").hidden) invoke("show_launcher");
+  $("#acct-signin").click();
+}
+const LOAD_LIMIT = 60000;
+// The games already started play on.
+function stopGroup() {
+  groupRun = null;
+  renderGroups();
+  nextRestart();
+}
+function groupStarted(id) {
+  if (groupRun?.now !== id) return;
+  clearTimeout(groupRun.timer);
+  groupRun.timer = setTimeout(groupLoaded, LOAD_LIMIT, id, groupRun);
+  if (!groupRun.left.length) groupLoaded(id);
+  else renderGroups();
+}
+function groupLoaded(id, run = groupRun) {
+  if (!run || run !== groupRun || run.now !== id) return;
+  clearTimeout(run.timer);
+  run.now = null;
+  nextInGroup();
+}
+// True when the account was starting with its group. Its error gets a toast of its own, as the next
+// account's start clears the home screen's.
+function groupFailed(a, message) {
+  if (groupRun?.now !== a.id) return false;
+  setError("");
+  toast(`${label(a)}: ${message}`, { kind: "error", key: "group-" + a.id });
+  phase = "select";
+  render();
+  groupLoaded(a.id);
+  return true;
+}
+
+let groupEdited = null; // the group in the dialog; null for a new one
+function openGroup(g) {
+  if (phase !== "select") return;
+  groupEdited = g;
+  $("#group-name").value = g?.name ?? "";
+  $("#group-name").placeholder = t(`Group ${cfg.groups.length + 1}`);
+  $("#group-delete").hidden = !g;
+  $("#group-accounts").replaceChildren(...cfg.accounts.map((x) => {
+    const row = document.createElement("label");
+    row.innerHTML = '<input type="checkbox"><span class="group-text"><b translate="no"></b><small></small></span>';
+    row.querySelector("input").value = x.id;
+    row.querySelector("input").checked = !!g?.accounts.includes(x.id);
+    row.querySelector("b").textContent = label(x);
+    row.querySelector("small").textContent = kindName(x) || sub(x);
+    return row;
+  }));
+  checkGroup();
+  openSheet("group");
+}
+const ticked = () => [...document.querySelectorAll("#group-accounts input:checked")].map((i) => i.value);
+function checkGroup() {
+  $("#group-save").disabled = ticked().length < 2;
+}
+$("#group-add").addEventListener("click", () => openGroup(null));
+$("#group-accounts").addEventListener("change", checkGroup);
+$("#group-cancel").addEventListener("click", closeSheet);
+$("#sheet-group").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (ticked().length < 2) return;
+  const g = groupEdited ?? { id: newId() };
+  g.name = $("#group-name").value.trim() || g.name || $("#group-name").placeholder;
+  g.accounts = ticked();
+  if (!groupEdited) cfg.groups.push(g);
+  await save();
+  closeSheet();
+});
+$("#group-delete").addEventListener("click", async () => {
+  cfg.groups = cfg.groups.filter((g) => g !== groupEdited);
+  await save();
+  closeSheet();
+});
+
+// --- one window for several games (wall.rs) ---------------------------------------------------------
+$("#one-window-on").addEventListener("change", async (e) => {
+  cfg.one_window = e.target.checked;
+  await save();
+});
+$("#one-window-open").addEventListener("click", () => invoke("wall_open").catch((err) => setError(String(err))));
+listen("wall-state", ({ payload }) => {
+  wall = payload;
+  render();
+});
+
+// The player closed the window, which closes its games. The rest of a group does not start, and
+// the account that is signing in closes as soon as its game runs.
+let closeOnStart = null;
+listen("wall-closed", () => {
+  const id = groupRun?.now ?? wallRestart;
+  if (id && !playing.has(id)) closeOnStart = id;
+  restarts.length = 0;
+  wallRestart = null;
+  stopGroup();
+});
+
+// Restart on a game's tile there: it starts as from here, once its old game is over and nothing else
+// is starting. The launcher comes forward only when it needs a password or a code.
+const restarts = [];
+listen("wall-restart", ({ payload: id }) => {
+  if (!restarts.includes(id)) restarts.push(id);
+  if (wallRestart === id && phase !== "busy") wallRestart = null; // its password or code never came
+  nextRestart();
+});
+async function nextRestart() {
+  const id = restarts[0];
+  if (!id || phase === "busy" || wallRestart || groupRun || playing.has(id)) return;
+  restarts.shift();
+  if (!cfg.accounts.some((x) => x.id === id)) return;
+  wallRestart = id;
+  await pick(id);
+  if (wallRestart !== id || phase !== "select") return;
+  if (account().otp_required || !$("#ask-passwords").hidden) {
+    closeSheet();
+    invoke("show_launcher");
+  }
+  $("#acct-signin").click();
+}
+function restartFailed(id, show = true) {
+  if (wallRestart !== id) return;
+  wallRestart = null;
+  invoke("wall_failed", { accountId: id });
+  if (show) invoke("show_launcher");
+}
+for (const b of ["#select-cancel", "#otp-cancel", "#sign-out"]) $(b).addEventListener("click", () => {
+  groupRun = null;
+  restartFailed(wallRestart, false);
+});
 
 function startOtp(purpose) {
   otpFor = purpose;
@@ -682,20 +883,31 @@ listen("game-state", ({ payload }) => {
     if (phase !== "busy") busy("Installing the client", payload.message); // the bars follow install-progress
   } else if (payload.state === "running") {
     playing.add(id);
+    if (closeOnStart === id) invoke("stop", { accountId: id });
+    closeOnStart = null;
+    if (wallRestart === id) wallRestart = null;
     phase = "select";
     render();
+    groupStarted(id);
   } else if (payload.state === "exited") {
     playing.delete(id);
+    if (wallRestart === id) wallRestart = null;
     if (!played) phase = "select"; // else the home screen may be on another account
     readyLine = payload.message;
     render();
+    groupLoaded(id);
     refreshInstall(a); // Play may have rebuilt the client
   } else if (payload.state === "error") {
     playing.delete(id);
     if (!played) phase = "ready";
+    if (!played) restartFailed(id);
     setError(cfg.accounts.length > 1 ? `${label(a)}: ${payload.message}` : payload.message);
     render();
+    groupFailed(a, payload.message);
+  } else if (payload.state === "loaded") {
+    groupLoaded(id);
   }
+  nextRestart();
 });
 
 // --- the window's own buttons (no native frame outside macOS) -----------------------------------------
@@ -776,6 +988,8 @@ async function deleteAccount(id) {
   const sure = await dialog.ask(t(`Delete ${label(a)}? Its stored passwords go too.`), { title: t("Delete account"), kind: "warning", okLabel: t("Delete"), cancelLabel: t("Cancel") });
   if (!sure) return;
   cfg.accounts = cfg.accounts.filter((x) => x.id !== id);
+  for (const g of cfg.groups) g.accounts = g.accounts.filter((x) => x !== id);
+  cfg.groups = cfg.groups.filter((g) => g.accounts.length);
   delete pending[id];
   await save();
   closeSheet();
@@ -1542,6 +1756,7 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
 // --- start ------------------------------------------------------------------------------------------
 (async () => {
   cfg = await invoke("get_config");
+  cfg.groups ??= []; // the file leaves an empty list out
   i18n.set(cfg.language);
   paths = await invoke("get_defaults");
   gameDefaults = await invoke("game_defaults");
@@ -1550,6 +1765,7 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
   portraitGroups = await invoke("portrait_groups");
   await PROV.ready;
   for (const id of await invoke("playing")) playing.add(id);
+  wall = await invoke("wall_state");
   const first = cfg.accounts.some((a) => a.id === cfg.last_account) ? cfg.last_account : cfg.accounts[0]?.id ?? null;
   if (first) await pick(first);
   else render();

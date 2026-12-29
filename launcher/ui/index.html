@@ -61,6 +61,16 @@
 
     <div id="acct-panel" class="acct-panel">
       <div id="acct-list" class="acct-list"></div>
+      <!-- accounts that start together -->
+      <div id="groups" class="groups" hidden>
+        <div class="groups-head"><b>Play together</b><small id="groups-hint">Start several accounts with one button.</small><button type="button" id="group-add" class="button">New group</button></div>
+        <div id="group-list" class="group-list"></div>
+      </div>
+      <!-- several games in one window (wall.rs) -->
+      <div id="one-window" class="one-window" hidden>
+        <label title="Games you start from now on share a window. Click a game there to play it."><input type="checkbox" id="one-window-on"> Show all games in one window</label>
+        <button type="button" id="one-window-open" class="button" hidden>Open the window</button>
+      </div>
       <div id="welcome-language" hidden>Language<span class="pick"></span></div>
       <div id="acct-foot" class="acct-foot">
         <button type="button" id="acct-add" class="button" title="Add an account" aria-label="Add an account">Add an account</button>
@@ -290,6 +300,18 @@
         <button type="button" id="game-defaults" class="button">Reset all</button>
       </div>
     </section>
+
+    <!-- the accounts of a group, which start together -->
+    <form id="sheet-group" class="card picker-card group-card" hidden autocomplete="off">
+      <div class="card-head"><span class="card-title">Play together</span></div>
+      <label class="group-name"><span>Name</span><input id="group-name" maxlength="40" spellcheck="false"></label>
+      <div id="group-accounts" class="group-accounts"></div>
+      <div class="card-foot group-foot">
+        <button type="button" id="group-delete" class="button danger">Delete</button>
+        <button type="button" id="group-cancel" class="button">Cancel</button>
+        <button type="submit" id="group-save" class="button primary">Save</button>
+      </div>
+    </form>
 
     <!-- the selected account's portrait: on the sign-in screen -->
     <section id="sheet-portrait" class="card picker-card" hidden>

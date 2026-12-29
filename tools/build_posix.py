@@ -174,7 +174,7 @@ GFX_QUEUE = (sys.platform != 'darwin' and
              not in ('0', 'off', 'false'))
 # the back end's own flags, for the host's sources only: the game's objects
 # serve both builds
-GFX_CFLAGS = (['-DXI_GFX_METAL'] if sys.platform == 'darwin' and
+GFX_CFLAGS = (['-DXI_GFX_METAL', '-DXI_WALL'] if sys.platform == 'darwin' and
               not VK_ON_MAC else ['-DXI_GFX_VULKAN'])
 if GFX_QUEUE:
     GFX_CFLAGS.append('-DGFX_QUEUE')
@@ -183,13 +183,16 @@ if sys.platform == 'darwin' and not VK_ON_MAC:
                    'runtime/portable/gfx/gfx_pbr_pack.c',
                    'runtime/portable/gfx/gfx_upscale.c',
                    'runtime/portable/gfx/gfx_metal.m']
+    WALL_SOURCES = ['host/wall/wall_game.m', 'host/wall/link.c']
     GFX_LIBS = ['-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'Foundation',
                 '-weak_framework', 'MetalFX',  # MetalFX: the upscaler (macOS 13 on)
+                '-framework', 'IOSurface',  # the wall's pictures
                 # Security: the sign-in screen's saved passwords
                 '-framework', 'Security',
                 # zlib: FFXI_FRAME_DUMP's PNGs
                 '-lz']
 else:
+    WALL_SOURCES = []
     # Vulkan 1.3 (gfx_vulkan.c), its shaders compiled with glslang, memory through VMA (third_party/vma)
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
                    'runtime/portable/gfx/gfx_pbr_pack.c',
@@ -253,7 +256,7 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/svc/ipc.c', 'host/svc/ipc_local.c',
                 'host/svc/peers.c', 'host/svc/peers_game.c',
                 'host/mod_list.c', 'generated/mods/mods_table.c'
-                ] + build.mods.sources() + GFX_SOURCES
+                ] + build.mods.sources() + GFX_SOURCES + WALL_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 # with the mods (host/mods/), which draw and take input through it
 _HOST = os.path.join(
@@ -814,6 +817,29 @@ def svctest():
     run(['build/svc_test/trail_test'])
 
 
+def wall():
+    """The window that shows several games (docs/wall.md)."""
+    if sys.platform != 'darwin':
+        raise SystemExit('the wall is macOS only so far')
+    sdl_cflags, sdl_libs = sdl()
+    objs = compile_stale(
+        ['host/wall/main.c', 'host/wall/link.c', 'host/wall/layout.c',
+         'host/wall/view.m'], 'build/obj/wall', sdl_cflags)
+    run(CC + ['-o', 'build/wall'] + objs + sdl_libs +
+        ['-framework', 'Metal', '-framework', 'QuartzCore',
+         '-framework', 'IOSurface', '-framework', 'AppKit',
+         '-framework', 'CoreText', '-framework', 'ImageIO', '-lbsm'])
+
+
+def walltest():
+    """Test the wall's layouts without a game."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/wall_layout_test',
+                       'tests/wall/layout_test.c', 'host/wall/layout.c',
+                       '-lm'])
+    run(['build/wall_layout_test'])
+
+
 def pacetest():
     """Test display pacing and platform timers without the game."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -959,6 +985,10 @@ def app(game, a):
     os.makedirs(res)
     exe = os.path.join(macos, APP_NAME)
     shutil.copy(os.path.join(ROOT, 'build', 'host64'), exe)
+    # one window for several games, which the launcher starts (docs/wall.md)
+    wall()
+    wall_exe = os.path.join(macos, 'wall')
+    shutil.copy(os.path.join(ROOT, 'build', 'wall'), wall_exe)
     shutil.copy(os.path.join(ROOT, 'assets', 'ffxi.reg'), res)
     shutil.copy(os.path.join(ROOT, 'platforms', 'macos', 'icon.icns'), res)
     shutil.copy(os.path.join(ROOT, 'build', 'runtime.json'), res)  # the launcher's rebuild check
@@ -1002,7 +1032,9 @@ def app(game, a):
     with open(os.path.join(contents, 'Info.plist'), 'w') as f:
         f.write(APP_INFO_PLIST.replace('@NAME@', APP_NAME).replace('@VERSION@', buildinfo.runtime()['version'])
                 .replace('@EXTRA@', extra))
-    libs = bundle_dylibs(exe, os.path.join(contents, 'Frameworks'))
+    frameworks = os.path.join(contents, 'Frameworks')
+    bundle_dylibs(wall_exe, frameworks)
+    libs = bundle_dylibs(exe, frameworks)
     identity = signing_identity(a.sign_identity)
     run(['codesign', '--force', '--deep', '--sign', identity, bundle])
     if identity == '-':
@@ -1040,7 +1072,8 @@ def main():
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
         'hookstest',
-        'grasstest', 'pacetest', 'svctest', 'giltest', 'datuitest', 'app',
+        'grasstest', 'pacetest', 'svctest', 'wall', 'walltest', 'giltest',
+        'datuitest', 'app',
         'kit',
         'desktop', 'host64-headless', 'host64-headless-vk'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
@@ -1081,6 +1114,10 @@ def main():
         return grasstest()
     if args.target == 'pacetest':
         return pacetest()
+    if args.target == 'wall':
+        return wall()
+    if args.target == 'walltest':
+        return walltest()
     if args.target == 'svctest':
         return svctest()
     if args.target == 'giltest':
