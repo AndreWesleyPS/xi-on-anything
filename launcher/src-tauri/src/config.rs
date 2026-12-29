@@ -48,6 +48,16 @@ impl Profile {
     }
 }
 
+/// Accounts that one button starts together.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    /// Account ids. The games start in the order of the account list.
+    pub accounts: Vec<String>,
+}
+
 /// One thing the launcher can start: a client install, its DAT overlays, and an account to sign in
 /// with. Each has its own install so one launcher can keep clients for several servers.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -282,6 +292,8 @@ pub struct LauncherConfig {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub one_window: bool,
     pub accounts: Vec<Account>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     /// The game's copies on this device (the phone's Game tab); the desktop keeps none
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub installs: Vec<Install>,
@@ -370,6 +382,15 @@ mod rehome_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_survive_a_round_trip() {
+        let text = r#"{"groups":[{"id":"g","name":"Party","accounts":["a","b"]}]}"#;
+        let cfg: LauncherConfig = serde_json::from_str(text).unwrap();
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["groups"][0]["accounts"][1], "b");
+        assert!(serde_json::to_value(LauncherConfig::default()).unwrap().get("groups").is_none());
+    }
 
     #[test]
     fn a_providers_fields_survive_a_round_trip() {

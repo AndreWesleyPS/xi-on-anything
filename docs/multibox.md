@@ -102,6 +102,15 @@ at a time, nothing here locks or merges.
 A game reads its settings when it starts, so most changes made in one window
 reach the others at their next start.
 
+## Starting accounts together
+
+Under the launcher's account list, **New group** picks the accounts that start
+together. **Play** on the group starts their games one after another, in the
+order of the account list, and leaves out those already playing. Each game
+starts once the one before it has loaded, or after a minute. If an account
+fails, the launcher says why and goes on. **Stop** on the group, or Cancel at a
+password or a code, stops the rest.
+
 ## One window for all games
 
 On a Mac, tick **Show all games in one window** in the launcher: see

@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Serialize, Clone)]
 pub struct GameState {
     pub account_id: String,
-    /// "idle", "updating", "signing-in", "running", "exited" or "error"
+    /// "idle", "updating", "signing-in", "running", "loaded", "exited" or "error"
     pub state: &'static str,
     pub message: String,
 }
@@ -629,6 +629,9 @@ fn run(app: &AppHandle, running: &Arc<Running>, cfg: &LauncherConfig, paths: &Pa
         thread::spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 log_line(&app, &log, &line);
+                if line == "[recomp] loaded" {
+                    state(&app, &account_id, "loaded", "");
+                }
                 if let Some(answers) = &answers {
                     relay_line(&account_id, &line, answers.clone());
                 }
