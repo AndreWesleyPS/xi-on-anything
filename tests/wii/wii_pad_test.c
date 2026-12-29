@@ -223,16 +223,17 @@ static void nunchuk(void)
 	xi_pad_map(&s, &in, &V43, &o);
 	CHECK(!o.axes[SDL_GAMEPAD_AXIS_LEFTX]);
 
-	/* the pointer moves the cursor only while Z is held */
+	/* the pointer moves the cursor, Z held or not */
 	in = with_nunchuk(0);
 	in.ir_valid = 1;
 	in.ir_x = 320;
 	in.ir_y = 240;
 	xi_pad_map(&s, &in, &V43, &o);
-	CHECK(!o.move);
-	in.buttons = XI_NC_Z;
-	xi_pad_map(&s, &in, &V43, &o);
 	CHECK(o.move && o.mx == 320 && o.my == 240);
+	in.buttons = XI_NC_Z;
+	in.ir_x = 100;
+	xi_pad_map(&s, &in, &V43, &o);
+	CHECK(o.move && o.mx == 100 && o.my == 240);
 
 	/* pulled out while Z and A are held: the Remote alone again */
 	in = with_nunchuk(XI_NC_Z | XI_WM_A);

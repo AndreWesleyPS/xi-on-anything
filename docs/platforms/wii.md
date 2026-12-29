@@ -609,7 +609,7 @@ With a Nunchuk, hold Z to give every control except the D-pad and HOME a second 
 | + / - | Main menu / Active window | Logout menu / Hide menus |
 | C | Macro palette (Ctrl) | Macro palette (Alt) |
 | 1 / 2 | Heal or lock target / Change view | Autorun / Soft keyboard |
-| Pointing at the TV | Nothing | The mouse cursor |
+| Pointing at the TV | The mouse cursor | The mouse cursor |
 | D-pad | Menu directions | Menu directions |
 | HOME, held 1 s | Back to the loader | Back to the loader |
 

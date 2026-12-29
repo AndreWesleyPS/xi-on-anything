@@ -16,9 +16,8 @@
  *
  * With a Nunchuk, the Remote is a gamepad too. It has too few buttons, so
  * holding Z gives most of them a second use. The stick walks, A confirms and
- * B cancels. While Z is held, the stick turns the camera and the Remote is
- * the mouse. The pointer is off without Z, or the cursor would wander over
- * the menus as the player walks.
+ * B cancels. While Z is held, the stick turns the camera and A and B are the
+ * mouse's buttons.
  */
 #pragma once
 
@@ -250,9 +249,8 @@ static inline void xi_pad_map(struct XiPadState *s, const struct XiPadIn *in,
 	float px = v->pic_w > 0.0f ?
 			   (in->ir_x - v->pic_x) * XI_PAD_IR_W / v->pic_w :
 			   in->ir_x;
-	int on = in->ir_valid && (!in->nunchuk || (all & XI_NC_Z)) &&
-		 px >= 0.0f && in->ir_y >= 0.0f && px < XI_PAD_IR_W &&
-		 in->ir_y < XI_PAD_IR_H;
+	int on = in->ir_valid && px >= 0.0f && in->ir_y >= 0.0f &&
+		 px < XI_PAD_IR_W && in->ir_y < XI_PAD_IR_H;
 	if (on) {
 		float dx = in->ir_x - s->ax, dy = in->ir_y - s->ay;
 
