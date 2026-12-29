@@ -15,6 +15,9 @@
 #include "../plat.h"
 #include "thunk.h"
 #include "../vfs.h"
+#ifdef FFXI_WII
+#include "load_screen.h"
+#endif
 
 #define INVALID_HANDLE 0xFFFFFFFFu
 #define ERROR_FILE_NOT_FOUND 2u
@@ -439,6 +442,8 @@ int k32_last_big_file(char *path, size_t n, uint64_t *size, uint64_t *ms)
 }
 
 #ifdef FFXI_WII
+#pragma weak xi_load_file /* the tests have no loading screen */
+
 /*
  * The game's thread waiting for a file is a frame that does not come. What it
  * waited for each file is summed, and logged past 100 ms at its next open.
@@ -572,6 +577,8 @@ static void sh_CreateFileA(Guest *g)
 	IO_LOCK();
 #ifdef FFXI_WII
 	game_file_wait(host, rt_monotonic_ns() - open_t0, 0);
+	if (f && xi_load_file)
+		xi_load_file(game_part(host));
 #endif
 	if (!f) {
 		gt_set_error(win32_error(err));

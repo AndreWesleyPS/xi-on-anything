@@ -16,6 +16,7 @@
 #include "exit_wii.h"
 #include "ios_trace.h"
 #include "launcher/launcher_core.h"
+#include "load_screen.h"
 #include "loader/return_area.h"
 #include "mmu_wii.h"
 #include "plat.h"
@@ -525,6 +526,7 @@ static uint64_t log_ms(void)
 void xi_wii_screen_release(void)
 {
 	g_screen = 0;
+	xi_load_step(XI_LOAD_FILES, NULL);
 }
 int xi_wii_screen(void)
 {
@@ -963,6 +965,9 @@ static void usb_mount(int argc, char **argv, int xiwl)
 		wanted |= argv[i] && !strncmp(argv[i], "usb:/", 5);
 	unsigned int pages = wanted ? USB_PAGES_GAME : USB_PAGES;
 
+	if (wanted)
+		xi_load_step(XI_LOAD_USB, NULL);
+
 	while (!(ok = usb_mount_once(xiwl, pages)) && wanted &&
 	       diff_msec(t0, gettime()) < USB_WAIT_MS) {
 		if (tries++ % USB_RESTART_TRIES == 0) {
@@ -1131,6 +1136,7 @@ void xi_wii_fatal(const char *line)
 
 		if (hook)
 			hook(line, 0);
+		xi_load_said(line);
 		xi_logf("%s", line);
 		xi_wii_card_sync();
 		if (hook)
@@ -1179,6 +1185,8 @@ static void *boot_watch(void *arg)
 
 static void boot_note(const char *stage)
 {
+	if (!g_screen)
+		return;
 	puts(stage);
 	fflush(stdout);
 }
@@ -1301,8 +1309,13 @@ void xi_wii_start(int argc, char **argv, const char *log_name)
 	VIDEO_WaitVSync();
 	if (mode->viTVMode & VI_NON_INTERLACE)
 		VIDEO_WaitVSync();
-	g_screen = 1;
-	if (!strcmp(log_name, "host64")) {
+	const int game = !strcmp(log_name, "host64");
+	int words = !game;
+
+	for (int i = 0; i < argc; ++i)
+		words |= argv[i] && !strcmp(argv[i], "FFXI_WII_BOOT_TEXT=1");
+	g_screen = words || !xi_load_start();
+	if (game) {
 		if (g_have_stub && xi_return_stub_is_loader() &&
 		    xi_return_area_valid()) {
 			__atomic_store_n(&boot_pending, 1, __ATOMIC_RELEASE);
@@ -1317,9 +1330,11 @@ void xi_wii_start(int argc, char **argv, const char *log_name)
 		net_wc24cleanup();
 	}
 	boot_note("Starting controllers");
+	xi_load_step(XI_LOAD_PADS, NULL);
 	WPAD_Init();
 	PAD_Init();
 	boot_note("Mounting the SD card");
+	xi_load_step(XI_LOAD_CARD, NULL);
 	int sd = sd_mount(argc, argv);
 
 	if (watch != LWP_THREAD_NULL) {
@@ -1450,9 +1465,15 @@ static int env_on(const char *name, int dflt)
 	return e && *e ? *e != '0' : dflt;
 }
 
-static void hold_for_button(void)
+/* How long the reason stays on the TV with nobody there to close it. */
+#define WHY_MS 60000u
+
+/* most: in ms, 0 for ever */
+static void hold_for_button(uint32_t most)
 {
-	for (;;) {
+	const uint64_t t0 = gettime();
+
+	while (!most || diff_msec(t0, gettime()) < most) {
 		/* Hold the watchdog's stall clock while waiting. */
 		xi_wii_exit_touch();
 		WPAD_ScanPads();
@@ -1590,8 +1611,12 @@ static void finish_new(int code, int wait_button)
 				      NULL);
 	xi_net_stream_close(3000);
 	xi_wii_exit_stage(XI_EXIT_STREAM, XI_EXIT_OK, NULL);
-	if (wait_button)
-		hold_for_button();
+	if (code && xi_load_up()) {
+		xi_load_failed();
+		hold_for_button(WHY_MS);
+	} else if (wait_button) {
+		hold_for_button(0);
+	}
 	if (!xi_wii_has_loader() || !g_card_ok || !pager ||
 	    !env_on("FFXI_WII_EXITCARD", 1))
 		xi_wii_exit_stage(
@@ -1683,7 +1708,7 @@ void xi_wii_finish(int code, int wait_button)
 	xi_net_stream_close(3000);
 #if defined(__wii__)
 	if (wait_button)
-		hold_for_button();
+		hold_for_button(0);
 #endif
 	(void)wait_button;
 #if defined(__wii__)

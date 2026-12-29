@@ -214,6 +214,7 @@
 #endif
 #include "gxzone.h"
 #include "host_wii.h"
+#include "load_screen.h"
 #include "memsites.h"
 #endif
 #ifdef XI_WII_GAME_TEST
@@ -3210,6 +3211,10 @@ int main(int argc, char **argv)
 		lsb.server = game_server;
 		lsb.trust_name =
 			server_name; /* the saved trust token's key; none without --server */
+#ifdef FFXI_WII
+		xi_load_step(XI_LOAD_SIGN_IN,
+			     server_name ? server_name : "the server");
+#endif
 		int ok = lsb_login(&lsb, err, sizeof err);
 		memset(pw, 0, sizeof pw);
 		if (!ok) {
@@ -3218,6 +3223,9 @@ int main(int argc, char **argv)
 		}
 	}
 
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_MEMORY, NULL);
+#endif
 	if (!gwin_init()) {
 		fprintf(stderr, "cannot reserve the guest window\n");
 		return 1;
@@ -3487,6 +3495,9 @@ int main(int argc, char **argv)
 			gamecore_set_root(full);
 	}
 
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_GAME, NULL);
+#endif
 	/* load the images before the heap spreads through the low window */
 	snprintf(path, sizeof path, "%s%cFFXiMain.dll", host_game,
 		 plat_path_sep);
@@ -3696,6 +3707,9 @@ int main(int argc, char **argv)
 		       sampler_start(sample) ? "on" : "cannot write it");
 #endif
 	uint32_t start[2] = { gamecore_object(), out };
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_VIDEO, NULL);
+#endif
 	xi_host_game_started = 1;
 	hr = com_call(entry, 3, 2, start);
 	const char *message = NULL;

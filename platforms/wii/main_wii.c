@@ -39,6 +39,7 @@
 #include "zone_time.h"
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "ios_trace.h"
+#include "load_screen.h"
 #include "loader/return_area.h"
 #include "mmu_wii.h"
 #include "net_stream.h"
@@ -95,6 +96,7 @@ static ssize_t err_write(struct _reent *r, void *fd, const char *buf, size_t n)
 	for (size_t i = 0; i < n; ++i) {
 		if (buf[i] == '\n' || g_len == sizeof(g_line) - 1) {
 			g_line[g_len] = 0;
+			xi_load_said(g_line);
 			xi_logf("%s", g_line);
 			g_len = 0;
 			if (buf[i] == '\n')
@@ -1519,8 +1521,9 @@ static void *watchdog(void *arg)
 		if (fr != mark_frames) {
 			mark_frames = fr;
 			mark_since = now;
-		} else if (mark && ticks_to_millisecs(now - mark_since) >=
-					   LOADMARK_MS) {
+		} else if (mark && !xi_load_up() &&
+			   ticks_to_millisecs(now - mark_since) >=
+				   LOADMARK_MS) {
 			load_mark((uint32_t)(ticks_to_millisecs(now) / 250u) &
 				  3u);
 		}
@@ -1931,8 +1934,11 @@ int main(int argc, char **argv)
 	hwcount_setup();
 	hitclock_setup();
 	/* Up before the game's first socket. libogc's net_init can hang. */
-	puts("Starting the network");
-	fflush(stdout);
+	if (xi_wii_screen()) {
+		puts("Starting the network");
+		fflush(stdout);
+	}
+	xi_load_step(XI_LOAD_NET, NULL);
 	r = xi_wii_net_up(60000);
 	xi_logf("network: %s (%d)", r < 0 ? "not up" : "up", r);
 	SYS_SetResetCallback(on_reset);

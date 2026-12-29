@@ -180,6 +180,9 @@ def sun_cache_flags():
 
 def per_file(src):
     f = ['-Os'] if src in OS_SOURCES else []
+    if src.endswith('font_bin.S'):
+        font = (ROOT / PLAT / 'launcher/font.bin').as_posix()
+        f.append(f'-DXI_LFONT_BIN="{font}"')
     if os.environ.get('XI_WII_BSS_OLD') == '1' and src in BSS_OLD_SOURCES:
         f.append('-DFFXI_WII_BSS_OLD')
     if src in ('host/gxworld.c', 'runtime/portable/winapi/d3d8.c'):
@@ -590,8 +593,9 @@ def sd_stage():
 WII = [
     f'{PLAT}/{f}' for f in ('app_wii.c', 'net_stream.c', 'mmu_wii.c',
                             'tls_wii.c', 'ios_trace.c', 'heap_watch.c',
-                            'exit_wii.c', 'dvm_cache_fix.c',
-                            'launcher/launcher_core.c', 'loader/go.S')
+                            'exit_wii.c', 'dvm_cache_fix.c', 'load_draw.c',
+                            'load_screen.c', 'launcher/launcher_core.c',
+                            'launcher/font_bin.S', 'loader/go.S')
 ]
 LIBS = ['-lfat', '-lwiiuse', '-lbte', '-logc', '-lm']
 PLAT_TEST = [
@@ -867,11 +871,9 @@ def launcher_app(a):
     _, thirdparty = desktop_tools()
     thirdparty.build('mbedtls')
     tls = thirdparty.flags('mbedtls') + MBEDTLS_CONFIG
-    font_bin = (ROOT / PLAT / 'launcher/font.bin').as_posix()
-    font = ['-DXI_LFONT_BIN="' + font_bin + '"']
     objs = compile_many(
         LAUNCHER_APP + UPDATE_SOURCES, 'launcher-app',
-        tls + font + ['-DXI_LAUNCHER_APP', '-DXI_UPDATE_TLS', '-Wall'],
+        tls + ['-DXI_LAUNCHER_APP', '-DXI_UPDATE_TLS', '-Wall'],
         jobs_of(a), '-Os')
     elf, dol = OUT / 'xi-launcher.elf', OUT / 'xi-launcher.dol'
     run([tc.tool('gcc'), '-g'] + MACHDEP +
@@ -1418,6 +1420,18 @@ def launcher_test(a):
     c_test('launcher-test',
            [f'{TESTS}/wii_launcher_test.c', f'{PLAT}/launcher/launcher_core.c'],
            [f'{PLAT}/launcher'],
+           be=a.be)
+
+
+def load_test(a):
+    """The loading screen's picture. Saves three of them for a look."""
+    out = OUT / 'load-test'
+    out.mkdir(parents=True, exist_ok=True)
+    c_test('load-test', [
+        f'{TESTS}/wii_load_test.c', f'{PLAT}/load_draw.c',
+        f'{PLAT}/launcher/launcher_core.c'
+    ], [PLAT, f'{PLAT}/launcher'],
+           args=[ROOT / PLAT / 'launcher/font.bin', out],
            be=a.be)
 
 
@@ -4285,6 +4299,7 @@ SIMPLE_TESTS = (('slots-test', slots_test), ('zip-test', zip_test),
 BE_TESTS = (('dispobj-test', dispobj_test), ('resfree-test', resfree_test),
             ('zonetext-test', zonetext_test),
             ('ticks-test', ticks_test), ('launcher-test', launcher_test),
+            ('load-test', load_test),
             ('net-ring-test', net_ring_test), ('levers-test', levers_test),
             ('pad-test', pad_test), ('gheap-test', gheap_test),
             ('loadshare-test', loadshare_test), ('lookup-test',
