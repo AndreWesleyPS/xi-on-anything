@@ -377,14 +377,6 @@ __attribute__((constructor)) static void crash_setup(void)
  * What the shared sources call that neither sdl_wii.c, the null graphics nor
  * a build without the add-on host has.
  */
-SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode sc, SDL_Keymod mod, bool event)
-{
-	(void)sc;
-	(void)mod;
-	(void)event;
-	return SDLK_UNKNOWN;
-}
-
 SDL_PowerState SDL_GetPowerInfo(int *seconds, int *percent)
 {
 	(void)seconds;

@@ -712,6 +712,15 @@ static float g_mx, g_my;
 static SDL_MouseButtonFlags g_mbuttons;
 static bool g_keystate[SDL_SCANCODE_COUNT];
 
+/* No keyboard, so no key has a name. */
+SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode sc, SDL_Keymod mod, bool event)
+{
+	(void)sc;
+	(void)mod;
+	(void)event;
+	return SDLK_UNKNOWN;
+}
+
 const bool *SDL_GetKeyboardState(int *numkeys)
 {
 	if (numkeys)
