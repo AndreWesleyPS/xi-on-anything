@@ -8,7 +8,12 @@ struct rect {
 
 enum layout {
 	LAYOUT_GRID, /* all the same size */
-	LAYOUT_BIG, /* one big, the others in a column beside it */
+	LAYOUT_BIG, /* one big, the others small beside or below it */
+};
+
+/* What a tile holds: a picture this wide for its height, under a bar. */
+struct tile_shape {
+	float aspect, bar;
 };
 
 /*
@@ -16,7 +21,7 @@ enum layout {
  * around each tile.
  */
 void layout_tiles(enum layout l, int n, int big, float width, float height,
-		  float gap, struct rect *out);
+		  float gap, struct tile_shape shape, struct rect *out);
 
 /* The largest w x h shape that fits in r, centred. */
 struct rect layout_fit(struct rect r, float w, float h);

@@ -33,6 +33,7 @@
 #include <SDL3/SDL.h>
 
 #include "../../runtime/portable/winapi/d3d8.h"
+#include "../../runtime/portable/winapi/dsound.h"
 #include "d3d_ffi.h"
 #include "host.h"
 #include "../svc/res.h"
@@ -998,6 +999,7 @@ static int sound_play(const void *wav, size_t n, int from_file,
 	int r = 0;
 	if (g_snd) {
 		SDL_ClearAudioStream(g_snd);
+		SDL_SetAudioStreamGain(g_snd, dsound_muted() ? 0.0f : 1.0f);
 		r = SDL_PutAudioStreamData(g_snd, buf, (int)len) &&
 		    SDL_ResumeAudioStreamDevice(g_snd);
 	}

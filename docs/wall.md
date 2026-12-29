@@ -33,16 +33,19 @@ window, and goes back into the wall once there is one.
 
 ## The active game
 
-The active game has a bright border. It gets the keyboard and the mouse.
+The active game is the large one, with a bright border. It gets the keyboard
+and the mouse, and it is the only one you hear. The others are small, beside
+it or below it, wherever the large picture loses less. They are drawn at the
+size they are shown, which takes less memory.
 
 | Keys | |
 | --- | --- |
 | Ctrl+<code>&#96;</code> | Next game |
 | Ctrl+Shift+<code>&#96;</code> | Previous game |
 | Cmd+1 to Cmd+9 | That game |
-| Cmd+Return | Grid, or one big and the rest small |
+| Cmd+Return | One large game, or all the same size |
 
-A click on another game makes it active. That click does not reach the game.
+A click on another game makes it the active, large one. That click does not reach the game.
 Keys still held are released in the old game first.
 
 Change a key with `--key next=ctrl+tab`. The names are `next`, `previous`,

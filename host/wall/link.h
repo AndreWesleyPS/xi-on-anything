@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 /* Raise it when the messages change. */
-#define WALL_VERSION 1
+#define WALL_VERSION 2
 #define WALL_KEY_MAX 35
 /* Pictures of a game that are passed back and forth. */
 #define WALL_PICTURES 3
@@ -27,7 +27,7 @@ enum wall_type {
 	WALL_WARP, /* x, y: move the pointer there */
 	WALL_BYE, /* the game ends by itself */
 	/* from the wall */
-	WALL_PLACE, /* a: its place among the tiles, b active */
+	WALL_PLACE, /* a: its place, b active, c x d: its picture on screen */
 	WALL_FREE, /* a generation, b index: the game may draw into it */
 	WALL_FOCUS, /* a on */
 	WALL_KEY, /* a scancode, b keycode, c modifiers, d 1 down, 2 repeat */

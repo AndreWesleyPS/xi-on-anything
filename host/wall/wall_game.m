@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "../../runtime/portable/gfx.h"
+#include "../../runtime/portable/winapi/dsound.h"
 #include "../../runtime/portable/winapi/user32.h"
 #include "../../runtime/runtime.h" /* rt_monotonic_ns */
 #include "../svc/life.h"
@@ -48,6 +49,8 @@ struct picture {
 
 static char g_wall[32], g_key[WALL_KEY_MAX + 1];
 static atomic_int g_on = 1; /* shown in the wall, not in a window */
+/* As of the last WALL_PLACE. The active game alone is heard. */
+static atomic_int g_active, g_shown_w, g_shown_h;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_freed = PTHREAD_COND_INITIALIZER;
@@ -207,7 +210,35 @@ static void share_ready(uint64_t frame)
 	pthread_mutex_unlock(&g_lock);
 }
 
-static const struct gfx_share SHARE = { share_target, share_ready };
+/*
+ * gfx_share: the active game is drawn at its full size, the others no larger
+ * than they need. In eighths, and smaller only once the size has settled, so a
+ * swap or a drag of the wall's edge does not make every target again and again.
+ */
+#define SETTLE_MS 250
+
+static float share_scale(uint32_t full_w, uint32_t full_h)
+{
+	static float now = 1.0f, next = 1.0f;
+	static uint64_t since;
+	int w = atomic_load(&g_shown_w), h = atomic_load(&g_shown_h);
+	float part = 1.0f;
+
+	if (atomic_load(&g_on) && !atomic_load(&g_active) && w > 0 && h > 0) {
+		part = SDL_max((float)w / (float)full_w,
+			       (float)h / (float)full_h);
+		part = SDL_ceilf(part * 8.0f - 0.05f) / 8.0f;
+		part = SDL_clamp(part, 0.125f, 1.0f);
+	}
+	if (part != next)
+		next = part, since = SDL_GetTicks();
+	if (next > now || SDL_GetTicks() - since >= SETTLE_MS)
+		now = next;
+	return now;
+}
+
+static const struct gfx_share SHARE = { share_target, share_ready,
+					share_scale };
 
 /* ---- the wall's messages ------------------------------------------------- */
 
@@ -224,6 +255,9 @@ static void handle(const struct wall_msg *m, int *place, int *active)
 		break;
 	case WALL_PLACE:
 		*place = m->a, *active = m->b;
+		atomic_store(&g_active, m->b);
+		atomic_store(&g_shown_w, m->c);
+		atomic_store(&g_shown_h, m->d);
 		break;
 	case WALL_END:
 		atomic_store(&g_on, 0);
@@ -332,6 +366,7 @@ static int remote_on(void)
 				on ? NSApplicationActivationPolicyAccessory :
 				     NSApplicationActivationPolicyRegular];
 	was = on;
+	dsound_mute(on && !atomic_load(&g_active));
 	return on;
 }
 

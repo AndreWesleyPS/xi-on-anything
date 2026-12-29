@@ -1125,6 +1125,11 @@ struct gfx_share {
 	void *(*target)(void *device, uint32_t w, uint32_t h, uint64_t *id);
 	/* The GPU has finished the frame. Comes on any thread. */
 	void (*ready)(uint64_t id);
+	/*
+	 * How large a w x h frame is shown, up to 1. Less has the whole
+	 * frame drawn at that size, which takes less memory.
+	 */
+	float (*scale)(uint32_t w, uint32_t h);
 };
 extern const struct gfx_share *gfx_share;
 

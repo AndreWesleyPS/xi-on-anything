@@ -4,6 +4,8 @@
 
 #include "../../host/wall/layout.h"
 
+static const struct tile_shape WIDE = { 16.0f / 9.0f, 22 };
+static const struct tile_shape ULTRA = { 3440.0f / 1440.0f, 22 };
 static int g_fail;
 
 static void need(int ok, const char *what)
@@ -37,17 +39,24 @@ int main(void)
 
 	for (int n = 1; n <= 8; ++n)
 		for (int big = 0; big < n; ++big) {
-			layout_tiles(LAYOUT_GRID, n, big, 1600, 900, 4, r);
+			layout_tiles(LAYOUT_GRID, n, big, 1600, 900, 4, WIDE,
+				     r);
 			need(apart(r, n, 1600, 900), "grid tiles overlap");
-			layout_tiles(LAYOUT_BIG, n, big, 1600, 900, 4, r);
+			layout_tiles(LAYOUT_BIG, n, big, 1600, 900, 4, WIDE, r);
 			need(apart(r, n, 1600, 900), "big tiles overlap");
 			for (int i = 0; i < n; ++i)
 				need(i == big || r[big].w > r[i].w,
 				     "the big tile is not the big one");
 		}
-	layout_tiles(LAYOUT_GRID, 2, 0, 3200, 900, 0, r);
+	layout_tiles(LAYOUT_BIG, 6, 2, 3000, 1200, 0, ULTRA, r);
+	need(r[2].w >= 2400 && r[2].h == 1200, "six in a wide window");
+	need(r[0].x == r[5].x && r[5].y > r[0].y, "the small ones in a column");
+	layout_tiles(LAYOUT_BIG, 6, 0, 1200, 1200, 0, ULTRA, r);
+	need(r[0].w == 1200, "a tall window keeps the big one's width");
+	need(r[1].y == r[5].y && r[5].x > r[1].x, "the small ones in a row");
+	layout_tiles(LAYOUT_GRID, 2, 0, 3200, 900, 0, WIDE, r);
 	need(r[1].x == 1600 && r[1].y == 0, "two in a wide window go beside");
-	layout_tiles(LAYOUT_GRID, 2, 0, 900, 1600, 0, r);
+	layout_tiles(LAYOUT_GRID, 2, 0, 900, 1600, 0, WIDE, r);
 	need(r[1].x == 0 && r[1].y == 800, "two in a tall window are stacked");
 
 	r[0] = layout_fit((struct rect){ 0, 0, 100, 100 }, 200, 100);

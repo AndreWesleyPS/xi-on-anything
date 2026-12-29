@@ -45,6 +45,9 @@
 #define PATIENCE_NS (30 * SEC)
 #define START_NS (90 * SEC)
 
+/* The strip with a tile's name, before the display's scale. */
+#define BAR 22
+
 #define COL_ACTIVE 0xE8C36AFF
 #define COL_IDLE 0x2A2D34FF
 #define COL_BAD 0xC2503CFF
@@ -82,6 +85,7 @@ struct tile {
 	int dropped; /* input did not fit: let go of everything */
 	/* where it was last drawn, in pixels */
 	struct rect box, view, button[2];
+	int told_w, told_h; /* the view's size, as the game knows it */
 };
 
 enum action { NEXT, PREVIOUS, LAYOUT, GAME, ACTIONS };
@@ -102,7 +106,7 @@ static struct tile g_tiles[TILES]; /* in the order they are shown */
 static int g_ntiles;
 static int g_active = -1, g_big;
 static int g_chosen; /* the player chose the active game */
-static enum layout g_layout = LAYOUT_GRID;
+static enum layout g_layout = LAYOUT_BIG;
 static SDL_Window *g_win;
 static int g_focused = 1, g_running = 1;
 static float g_mx, g_my; /* pixels */
@@ -114,7 +118,7 @@ static int g_launcher; /* and it is still there */
 static int g_commands;
 static int g_used; /* a game has been here */
 static char g_save[1024];
-static int g_width = 1600, g_height = 900;
+static int g_width, g_height; /* 0: most of the display */
 
 static uint64_t now_ns(void)
 {
@@ -167,7 +171,9 @@ static void tell_places(void)
 	for (int i = 0; i < g_ntiles; ++i) {
 		struct wall_msg m = { .type = WALL_PLACE,
 				      .a = g_tiles[i].place,
-				      .b = i == g_active };
+				      .b = i == g_active,
+				      .c = g_tiles[i].told_w,
+				      .d = g_tiles[i].told_h };
 
 		if (live(i))
 			send_to(&g_tiles[i], &m);
@@ -767,7 +773,7 @@ static void middle_text(const struct tile *t, const char *s, float px, float y)
 
 static void draw_tile(struct tile *t, int active, float s)
 {
-	float line = 2 * s, bar = 22 * s, w, h;
+	float line = 2 * s, bar = BAR * s, w, h;
 	struct rect in = t->box;
 	int bad = t->state == CRASHED || stuck(t);
 	const char *note = t->state == STARTING ? "Starting" :
@@ -812,7 +818,9 @@ static void draw(void)
 {
 	struct rect r[TILES];
 	int w = g_width, h = g_height, order[TILES], n = 0, big = 0;
-	float s = 1;
+	int resized = 0;
+	struct tile_shape shape = { 16.0f / 9.0f, 0 };
+	float s = 1, pw = 0, ph = 0;
 
 	if (g_win) {
 		SDL_GetWindowSizeInPixels(g_win, &w, &h);
@@ -829,13 +837,27 @@ static void draw(void)
 			big = n;
 		order[n++] = i;
 	}
-	layout_tiles(g_layout, n, big, (float)w, (float)h, 3 * s, r);
+	/* the games share their settings, so their pictures share a shape */
+	if (n)
+		view_size(g_tiles[order[big]].pic, &pw, &ph);
+	if (pw > 0 && ph > 0)
+		shape.aspect = pw / ph;
+	shape.bar = BAR * s;
+	layout_tiles(g_layout, n, big, (float)w, (float)h, 3 * s, shape, r);
 	for (int k = 0; k < n; ++k) {
 		struct tile *t = &g_tiles[order[k]];
 
 		t->box = r[k];
 		draw_tile(t, order[k] == g_active, s);
+		if (t->told_w != (int)t->view.w ||
+		    t->told_h != (int)t->view.h) {
+			t->told_w = (int)t->view.w;
+			t->told_h = (int)t->view.h;
+			resized = 1;
+		}
 	}
+	if (resized)
+		tell_places();
 	if (!n) {
 		const char *none = "Waiting for a game";
 		float px = 20 * s;
@@ -1097,6 +1119,12 @@ int main(int argc, char **argv)
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
 		fprintf(stderr, "[wall] %s\n", SDL_GetError());
 		return 1;
+	}
+	if (g_width <= 0 || g_height <= 0) {
+		SDL_Rect r = { 0, 0, 1600, 900 };
+
+		SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r);
+		g_width = r.w * 9 / 10, g_height = r.h * 9 / 10;
 	}
 	if (!background) {
 		g_win = SDL_CreateWindow("FINAL FANTASY XI", g_width, g_height,
