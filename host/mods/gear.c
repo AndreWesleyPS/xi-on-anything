@@ -779,12 +779,31 @@ static int command(const char *line, int console)
 	return 1;
 }
 
-static void turn(int on)
+/*
+ * Called every frame, not from turn: what is added while the touch mod is being
+ * turned on goes for good when it is turned off (undo.h).
+ */
+static void listen(void)
 {
 	static const struct xi_events_client CLIENT = { on_event, listens,
 							active };
 	static int added;
 
+	if (added)
+		return;
+	added = 1;
+	xi_events_add(&CLIENT);
+	xi_cmd_add("gear", command);
+}
+
+static void tick(void)
+{
+	listen();
+	frame();
+}
+
+static void turn(int on)
+{
 	if (on && !G) {
 		G = calloc(1, sizeof(*G));
 		if (!G)
@@ -792,11 +811,6 @@ static void turn(int on)
 		gear_init(&G->profile);
 		G->trying = -1;
 		G->trace = getenv("FFXI_GEAR_TRACE") != NULL;
-	}
-	if (on && !added) {
-		added = 1;
-		xi_events_add(&CLIENT);
-		xi_cmd_add("gear", command);
 	}
 	g_on = on;
 	gear_page_on(on);
@@ -903,7 +917,7 @@ const struct mod MOD_GEAR = {
 	.name = "Gear Rules",
 	.help = "Wears your sets when their rules fit.",
 	.on = turn,
-	.frame = frame,
+	.frame = tick,
 	.draw = gear_page_draw,
 	.pointer = gear_page_pointer,
 };

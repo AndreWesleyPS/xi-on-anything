@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "../runtime/portable/savefile.h"
 #include "../runtime/portable/winapi/input.h"
 #include "padmap.h"
 
@@ -313,12 +314,15 @@ static void save(const char *mapping)
 	if (!g_path[0])
 		return;
 	char tmp[1200], line[1024];
-	snprintf(tmp, sizeof tmp, "%s.new", g_path);
+
+	savefile_temp(tmp, sizeof(tmp), g_path);
+	PlatFile *lock = savefile_lock(g_path, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(g_path, "r");
 	FILE *out = fopen(tmp, "w");
 	if (!out) {
 		if (in)
 			fclose(in);
+		savefile_unlock(lock);
 		fprintf(stderr, "[padmap] cannot write %s\n", tmp);
 		return;
 	}
@@ -331,6 +335,7 @@ static void save(const char *mapping)
 	fprintf(out, "%s\n", mapping);
 	if (fclose(out) || !SDL_RenamePath(tmp, g_path))
 		fprintf(stderr, "[padmap] cannot replace %s\n", g_path);
+	savefile_unlock(lock);
 }
 
 /*

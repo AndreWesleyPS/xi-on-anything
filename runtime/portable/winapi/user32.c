@@ -377,6 +377,53 @@ static Wnd *wnd_of_sdl(SDL_WindowID id)
 	return NULL;
 }
 
+const struct user32_remote *user32_remote;
+static int g_remote; /* user32_remote->on(), as of the last pump */
+
+/* The window the remote stands in for: the one shown first. */
+static SDL_Window *remote_window(void)
+{
+	for (int i = 0; i < MAX_WINDOWS; ++i)
+		if (g_wnds[i].used && g_wnds[i].visible && g_wnds[i].sdl)
+			return g_wnds[i].sdl;
+	return NULL;
+}
+
+uint32_t user32_mouse(float *x, float *y)
+{
+	SDL_Window *win = g_remote ? remote_window() : NULL;
+	float rx = 0, ry = 0;
+	uint32_t buttons;
+
+	if (!win)
+		return SDL_GetMouseState(x, y);
+	buttons = user32_remote->mouse(win, &rx, &ry);
+	if (x)
+		*x = rx;
+	if (y)
+		*y = ry;
+	return buttons;
+}
+
+void user32_global_mouse(float *x, float *y)
+{
+	SDL_Window *win = g_remote ? remote_window() : NULL;
+	int wx = 0, wy = 0;
+
+	if (!win) {
+		SDL_GetGlobalMouseState(x, y);
+		return;
+	}
+	user32_remote->mouse(win, x, y);
+	SDL_GetWindowPosition(win, &wx, &wy);
+	*x += (float)wx, *y += (float)wy;
+}
+
+const bool *user32_keys(int *n)
+{
+	return g_remote ? user32_remote->keys(n) : SDL_GetKeyboardState(n);
+}
+
 static SDL_Window *g_adopt;
 
 void user32_adopt_window(void *sdl_window)
@@ -1208,6 +1255,37 @@ static void menu_keys(int clear)
 static SDL_MouseButtonFlags g_overlay_buttons;
 
 static void cursor_overlay(int on);
+static void cursor_apply(void);
+static void apply_frame(Wnd *w);
+
+/* The windows go away while the remote shows the game, and come back after. */
+static void remote_pump(void)
+{
+	int on = user32_remote->on();
+	SDL_Window *win;
+
+	if (on != g_remote) {
+		g_remote = on;
+		for (int i = 0; i < MAX_WINDOWS; ++i) {
+			Wnd *w = &g_wnds[i];
+
+			if (!w->used || !w->visible || !w->sdl)
+				continue;
+			if (on) {
+				SDL_SetWindowFullscreen(w->sdl, false);
+				SDL_HideWindow(w->sdl);
+			} else {
+				apply_frame(w);
+				SDL_ShowWindow(w->sdl);
+				SDL_StartTextInput(w->sdl);
+			}
+		}
+		cursor_apply();
+	}
+	win = on ? remote_window() : NULL;
+	if (win)
+		user32_remote->pump(win);
+}
 
 static uint64_t g_last_pump_ns;
 
@@ -1233,6 +1311,8 @@ static void pump(int force)
 		user32_pump_hook();
 	if (user32_overlay_pointer)
 		cursor_overlay(user32_overlay_pointer());
+	if (user32_remote)
+		remote_pump();
 	SDL_Event e;
 	while (SDL_PollEvent(&e)) {
 		/* SDL handles Android's pause on this thread and returns once to have these handled before it
@@ -1283,7 +1363,7 @@ static void pump(int force)
 		if (e.type == SDL_EVENT_MOUSE_BUTTON_UP &&
 		    (g_overlay_buttons & SDL_BUTTON_MASK(e.button.button))) {
 			g_overlay_buttons &= ~SDL_BUTTON_MASK(e.button.button);
-			g_mouse_held = SDL_GetMouseState(NULL, NULL) != 0;
+			g_mouse_held = user32_mouse(NULL, NULL) != 0;
 			continue;
 		}
 		if (box_event(&e))
@@ -1408,9 +1488,9 @@ static void pump(int force)
 			ui_unsqueeze(w, &bx, &by);
 			uint32_t lp = ((uint32_t)(uint16_t)by << 16) |
 				      (uint16_t)bx;
-			g_mouse_held = SDL_GetMouseState(NULL, NULL) != 0;
+			g_mouse_held = user32_mouse(NULL, NULL) != 0;
 			post(w->tid, w->hwnd, msg,
-			     mouse_keys(SDL_GetMouseState(NULL, NULL) &
+			     mouse_keys(user32_mouse(NULL, NULL) &
 					~g_overlay_buttons),
 			     lp);
 			break;
@@ -1560,7 +1640,8 @@ static void apply_frame(Wnd *w)
 	(void)w; /* Windows: the window is made borderless when created, and placed where the game puts it */
 	return;
 #else
-	if (!w->sdl)
+	/* full screen would show it */
+	if (!w->sdl || g_remote)
 		return;
 	int popup = (w->style & 0x80000000u) &&
 		    (w->style & 0x00C00000u) !=
@@ -1784,7 +1865,7 @@ static int show_window(Wnd *w, int show)
 {
 	int was = w->visible;
 	if (show && !was) {
-		if (w->sdl && !user32_hidden()) {
+		if (w->sdl && !user32_hidden() && !g_remote) {
 			SDL_ShowWindow(w->sdl);
 			SDL_RaiseWindow(w->sdl);
 			/* behind another app: no focus event until clicked */
@@ -1877,7 +1958,7 @@ static void sh_GetCursorPos(Guest *g)
 {
 	float x = 0, y = 0;
 	if (g_sdl_up)
-		SDL_GetGlobalMouseState(&x, &y);
+		user32_global_mouse(&x, &y);
 	Wnd *w = wnd(g_focus);
 	if (w && w->sdl && g_view_w > 0) {
 		/* the window's units, from where SDL has it, to the client's pixels through the view */
@@ -2003,8 +2084,12 @@ static void cursor_apply(void)
 {
 	if (!g_sdl_up)
 		return;
-	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor &&
-				 !(g_cursor_claimed && g_app_focused)))
+	int shown = g_cursor_overlay || (g_cursor_count >= 0 && g_cursor &&
+					 !(g_cursor_claimed && g_app_focused));
+
+	if (g_remote)
+		user32_remote->cursor(shown);
+	else if (shown)
 		SDL_ShowCursor();
 	else
 		SDL_HideCursor();
@@ -2534,8 +2619,14 @@ static void sh_SetCursorPos(Guest *g)
 			x = (float)wx + lx, y = (float)wy + ly;
 		}
 	}
-	if (g_sdl_up)
+	if (g_remote && w && w->sdl) {
+		int wx = 0, wy = 0;
+
+		SDL_GetWindowPosition(w->sdl, &wx, &wy);
+		user32_remote->warp(w->sdl, x - (float)wx, y - (float)wy);
+	} else if (g_sdl_up) {
 		SDL_WarpMouseGlobal(x, y);
+	}
 	RET(1, 2);
 }
 

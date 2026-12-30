@@ -1,7 +1,8 @@
 /*
  * Mods: our own replacements for parts of the game's interface, one file
- * each, built for touch first. Each can be turned on and off in
- * Config > Mods, and the choice is kept in [touch] of <data>/mods.cfg.
+ * each, built for touch first. The native mod "touch" (mods/touch) turns them
+ * on and off together, and each has a setting in its window. The choices are
+ * kept in [touch] of <data>/mods.cfg.
  *
  * A mod draws inside the overlay's ImGui frame (host/addons/gui.cpp), in the
  * addons' pixels (xi_ui_size). Pointers (fingers on a phone, the mouse on a
@@ -44,7 +45,7 @@ struct mod_rect {
 
 struct mod {
 	const char *key; /* in mods.cfg */
-	const char *name; /* Config's row */
+	const char *name; /* its row in the touch mod's window */
 	const char *help;
 	unsigned int blocks; /* bits of enum ModBlock, while on */
 	void (*on)(int on);
@@ -63,8 +64,8 @@ struct mod {
 
 int mods_count(void);
 const struct mod *mods_at(int i);
-int mods_on(int i);
-void mods_set_on(int i, int on);
+/* Turns each on if group is, and its own setting says so; the rest off. */
+void mods_touch_apply(int group);
 int mods_blocks(int block);
 
 /*
@@ -91,6 +92,11 @@ void mods_draw(float w, float h);
  * it (down) or holds it (move, up).
  */
 int mods_pointer(int id, int phase, float x, float y);
+/*
+ * Where the mods' settings windows are, in the addons' pixels: a pointer that
+ * goes down there is theirs, whatever is under it. Every frame, game thread.
+ */
+void mods_keep_out(const struct mod_rect *r, int n);
 /* 1 while a mod holds pointer id. */
 int mods_pointer_held(int id);
 

@@ -1142,6 +1142,7 @@ void addons_init(const AddonsSetup *s)
 	guard_install();
 #endif
 	xi_events_add(&g_lua_client);
+	xi_lua_ipc_init();
 	xi_addon_commands_init();
 	xi_input_set_layer(&g_gui_layer);
 	xi_input_on_quit(addons_shutdown);
@@ -1208,6 +1209,7 @@ void addons_frame(void)
 		xi_frame_draw("present");
 		draw_run(w, h);
 		xi_gui_mods();
+		xi_gui_mod_settings();
 		xi_gui_gamepad();
 		xi_gui_end();
 		xi_frame_draw("postrender");

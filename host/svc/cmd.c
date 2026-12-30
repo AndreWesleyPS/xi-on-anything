@@ -44,6 +44,7 @@
 #include "cmd.h"
 #include "events.h"
 #include "keys.h"
+#include "undo.h"
 #include "plat.h"
 #include "xi.h"
 
@@ -356,6 +357,17 @@ struct cmd_word {
 static struct cmd_word g_words[32];
 static int g_nwords;
 
+static void undo_word(void *fn, void *word)
+{
+	for (int i = 0; i < g_nwords; ++i) {
+		if ((void *)g_words[i].fn != fn ||
+		    strcmp(g_words[i].word, word))
+			continue;
+		for (g_nwords--; i < g_nwords; ++i)
+			g_words[i] = g_words[i + 1];
+	}
+}
+
 int xi_cmd_add(const char *word, int (*fn)(const char *line, int console))
 {
 	if (g_nwords == (int)ARRAY_SIZE(g_words))
@@ -363,6 +375,7 @@ int xi_cmd_add(const char *word, int (*fn)(const char *line, int console))
 	snprintf(g_words[g_nwords].word, sizeof(g_words[0].word), "%s",
 		 word);
 	g_words[g_nwords++].fn = fn;
+	undo_add(undo_word, (void *)fn, (void *)word);
 	return 0;
 }
 

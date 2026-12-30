@@ -42,7 +42,9 @@ extern "C" {
 #include "d3d_ffi.h"
 #include "../modern.h"
 #include "../mods/mods.h"
+#include "../svc/mods.h"
 #include "../svc/overlay.h"
+#include "modwin.h"
 #include "plat.h"
 }
 #include "cjk.h"
@@ -1534,8 +1536,9 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 	++g_d3d_frame;
 	memset(g_d3d_reset, 0, sizeof(g_d3d_reset));
 	g_has_d3d = 0;
-	if (!modern_pad_window() && !xi_any_imgui_listener() &&
-	    !has_visible_objects() && !g_imgui_dirty && !mods_wants_draw()) {
+	if (!modern_pad_window() && !mods_any_settings_shown() &&
+	    !xi_any_imgui_listener() && !has_visible_objects() &&
+	    !g_imgui_dirty && !mods_wants_draw()) {
 		g_has_imgui = 0;
 		g_has_objects = 0;
 		g_imgui_active = 0;
@@ -1636,6 +1639,21 @@ extern "C" void xi_gui_mods(void)
 	}
 	ImGuiIO &io = ImGui::GetIO();
 	mods_draw(io.DisplaySize.x, io.DisplaySize.y);
+}
+
+/* The native mods' settings windows (modwin.cpp). */
+extern "C" void xi_gui_mod_settings(void)
+{
+	if (!mods_any_settings_shown()) {
+		mods_keep_out(NULL, 0);
+		return;
+	}
+	if (!g_in_frame) {
+		if (!g_frame_w || !g_frame_h)
+			return;
+		begin_imgui_frame(g_frame_w, g_frame_h);
+	}
+	modwin_draw();
 }
 
 extern "C" void xi_gui_gamepad(void)
@@ -1772,7 +1790,8 @@ extern "C" void xi_gui_end(void)
 			io.WantCaptureKeyboard || io.WantTextInput ||
 			(GImGui && GImGui->OpenPopupStack.Size > 0);
 	g_imgui_active = g_imgui_dirty || xi_any_imgui_listener() ||
-			 modern_pad_window() || mods_wants_draw();
+			 modern_pad_window() || mods_any_settings_shown() ||
+			 mods_wants_draw();
 }
 
 /* --- input ---------------------------------------------------------------- */
@@ -2162,6 +2181,13 @@ static void set_blend(const ImDrawList *, const ImDrawCmd *cmd)
 	g_gd.pipe.src = (uint8_t)((b >> 8) & 0xFF);
 	g_gd.pipe.dst = (uint8_t)(b & 0xFF);
 	g_gd.pipe.op = 1;
+}
+
+extern "C" void xi_gui_blend(ImDrawList *dl, int src, int dst)
+{
+	dl->AddCallback(set_blend,
+			(void *)(uintptr_t)(1u << 16 | (uint32_t)src << 8 |
+					    (uint32_t)dst));
 }
 
 static int d3d_ready(void)

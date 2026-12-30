@@ -8,6 +8,7 @@
 #include "mods.h"
 #include "../svc/config.h"
 #include "../svc/life.h"
+#include "../svc/mods.h"
 
 /* The main menu is last: its sheet takes taps over every other mod's keys. */
 static const struct mod *const MODS[] = {
@@ -22,6 +23,7 @@ enum {
 	QUEUE = 64,
 	HELD = 10,
 	RECENT = 6,
+	KEEP_OUT = 16,
 };
 
 struct queued {
@@ -33,8 +35,10 @@ struct queued {
 #define SECTION "touch"
 
 static int g_on[NMODS];
+static int g_group; /* the touch mod is on */
+static int g_ready;
 
-/* Under g_lock: the hit rects, the pointers held, and the queue. */
+/* Under g_lock: the rects, the pointers held, and the queue. */
 static SDL_Mutex *g_lock;
 static struct mod_rect g_hits[NMODS][MAX_HITS];
 static int g_nhits[NMODS];
@@ -42,6 +46,8 @@ static struct {
 	int id, mod; /* mod is -1 when the slot is free */
 } g_held[HELD];
 static struct queued g_queue[QUEUE];
+static struct mod_rect g_keep_out[KEEP_OUT];
+static int g_nkeep_out;
 static int g_nqueue;
 
 int mods_count(void)
@@ -54,18 +60,13 @@ const struct mod *mods_at(int i)
 	return i >= 0 && i < NMODS ? MODS[i] : NULL;
 }
 
-int mods_on(int i)
+static void turn(int i, int on)
 {
-	return i >= 0 && i < NMODS && g_on[i];
-}
-
-void mods_set_on(int i, int on)
-{
-	if (i < 0 || i >= NMODS || g_on[i] == !!on)
+	if (g_on[i] == on)
 		return;
-	g_on[i] = !!on;
+	g_on[i] = on;
 	if (MODS[i]->on)
-		MODS[i]->on(g_on[i]);
+		MODS[i]->on(on);
 	if (!on) {
 		mods_sheet_release(MODS[i]);
 		mods_modal(MODS[i], 0);
@@ -80,7 +81,18 @@ void mods_set_on(int i, int on)
 		SDL_UnlockMutex(g_lock);
 	}
 	fprintf(stderr, "[mods] %s %s\n", MODS[i]->key, on ? "on" : "off");
-	config_set_int(SECTION, MODS[i]->key, g_on[i]);
+}
+
+static int chosen(int i)
+{
+	return config_get_int(SECTION, MODS[i]->key, 0) != 0;
+}
+
+void mods_touch_apply(int group)
+{
+	g_group = group;
+	for (int i = 0; g_ready && i < NMODS; ++i)
+		turn(i, g_group && chosen(i));
 }
 
 int mods_blocks(int block)
@@ -91,14 +103,21 @@ int mods_blocks(int block)
 	return 0;
 }
 
-/* mods.cfg is read after the addon host starts, so this waits for setup. */
+/*
+ * The touch mod may be on before the host can take the parts, so they wait
+ * for this. A file with parts on and no switch for the group is an older
+ * version's, which had none.
+ */
 static void load(void)
 {
-	for (int i = 0; i < NMODS; ++i) {
-		g_on[i] = config_get_int(SECTION, MODS[i]->key, 0) != 0;
-		if (g_on[i] && MODS[i]->on)
-			MODS[i]->on(1);
-	}
+	int any = 0;
+
+	g_ready = 1;
+	mods_touch_apply(g_group);
+	for (int i = 0; i < NMODS; ++i)
+		any |= chosen(i);
+	if (any && !config_get("mods", SECTION, NULL))
+		mods_want(mods_find(SECTION), 1);
 }
 
 void mods_init(void)
@@ -374,12 +393,28 @@ static int inside(const struct mod_rect *r, float x, float y)
 	return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
 
+void mods_keep_out(const struct mod_rect *r, int n)
+{
+	if (!g_lock)
+		return;
+	if (n > KEEP_OUT)
+		n = KEEP_OUT;
+	SDL_LockMutex(g_lock);
+	if (n)
+		memcpy(g_keep_out, r, sizeof(*r) * (size_t)n);
+	g_nkeep_out = n;
+	SDL_UnlockMutex(g_lock);
+}
+
 /* Later mods draw on top, so they take the tap first. */
 static int hit(float x, float y)
 {
 	const int top = SDL_GetAtomicInt(&g_modal) - 1;
 	const int solo = SDL_GetAtomicInt(&g_solo) - 1;
 
+	for (int i = 0; i < g_nkeep_out; ++i)
+		if (inside(&g_keep_out[i], x, y))
+			return -1;
 	if (top >= 0 && g_on[top])
 		return top;
 	if (solo >= 0 && g_on[solo])

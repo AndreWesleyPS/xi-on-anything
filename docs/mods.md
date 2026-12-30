@@ -29,6 +29,7 @@ mods/<name>/
 {
   "name": "mapbox",
   "title": "Map box",
+  "description": "The game's map in a box over the world.",
   "version": "1.0",
   "platforms": ["*"],
   "needs": {"sites": ["wraps.map_image", "hooks.map_close"]}
@@ -36,8 +37,11 @@ mods/<name>/
 ```
 
 - `name` is the folder's name: lower case letters, digits and `_`.
+- `description` is one short line for the launcher's list.
 - `platforms` is `*` or a list of `windows`, `xbox`, `macos`, `ios`,
   `linux`, `android`, `web`, `switch` and `wii`. Default `*`.
+- `default` is `on` or `off`: what the mod is until the player changes it.
+  Default `on`.
 - `needs.sites` lists the game sites the mod uses, as `<section>.<key>` of
   a build's `hooks`, `wraps` or `addresses`.
 
@@ -60,7 +64,7 @@ int mod_mapbox(void)
 }
 ```
 
-It runs once at setup. Return -1 if the mod cannot run. Everything else is
+It runs each time the mod is turned on. Return -1 if the mod cannot run. Everything else is
 added through the services from there. Settings go in the mod's own section
 of `mods.cfg` (`config_get("mapbox", ...)`).
 
@@ -69,8 +73,9 @@ A site in `wraps` gives the mod a wrap slot. Add a handler with
 `RT_NEXT(<key>, fn, g)`, so other mods on the same site still run. An
 address is `FFXI_<KEY>`.
 
-A mod can add a row to a Config page with `config_row_add()`. The row saves
-to the mod's section of `mods.cfg`.
+A mod's settings are the rows it adds with `config_row_add()`: a choice of up
+to five, or a slider. They save to the mod's section of `mods.cfg` and show in
+the mod's own window (`host/addons/modwin.cpp`).
 
 Every file in `src/` is built. Use no `#ifdef` for platforms or sites: the
 manifest says those.
@@ -87,15 +92,36 @@ sites. When it is not built, the log says why:
 
 ## On and off
 
-Built mods are listed on Config > Addons, above the Lua addons. Each is on
-unless `mods.cfg` in the data folder says otherwise:
+Built mods are listed on Config > Addons, above the Lua addons. Each
+starts as its manifest's `default` says, unless `mods.cfg` in the data folder
+says otherwise:
 
 ```
 [mods]
 mapbox=off
 ```
 
-A change applies at the next start. The row says Restart until then.
+A change applies at once. Turning a mod off takes back all it added through
+the services and the hook calls (`host/svc/undo.h`). When it leaves something
+else behind, such as a hidden game window, its setup names a function to put
+that right with `undo_call()`. State kept from before must not trouble the next
+setup.
+
+A mod with settings has a Settings button in its row. In chat, `/addon load`,
+`unload` and `list` take mods too, and `/addon settings <mod>` opens and
+closes the window.
+
+The desktop launcher has the same switches: Addons > Mods. It reads the list
+from `host64 --features`, so it always matches the client it runs. It also
+lists the parts of the touch UI. The switches are for every account, and cannot
+be changed there while a game runs.
+
+### Touch UI
+
+The touch controls and menus (`host/mods`) are one mod, `touch`, off by
+default. Its settings window has a switch for each part, `[touch] <part>=1|0`
+in `mods.cfg`. Turning the mod on brings the parts that are picked, or all of
+them when none is. Turning the last part off turns the mod off.
 
 ## Game sites
 

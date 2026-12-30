@@ -72,14 +72,6 @@ void load(void)
 	K.moved = K.x >= 0 && K.y >= 0;
 }
 
-bool mod_on(const struct mod *m)
-{
-	for (int i = 0; i < mods_count(); ++i)
-		if (mods_at(i) == m)
-			return mods_on(i) != 0;
-	return false;
-}
-
 void add(int id, const char *name, const char *value, bool bright)
 {
 	Key *k = &K.keys[K.n++];
@@ -116,7 +108,7 @@ void fill(const struct gear_profile *p)
 void place(float w, float h)
 {
 	/* the target card holds the top centre: this is the room beside it */
-	bool card = mod_on(&MOD_TARGET);
+	bool card = mods_blocks(MOD_BLOCK_TARGET) != 0;
 	float side = (w - Pt(TARGET_W)) / 2 - Pt(SPACE);
 	float x = 0, y = 0, room = w - 2 * Pt(LEFT);
 
@@ -142,8 +134,9 @@ void place(float w, float h)
 	} else {
 		K.ax = card ? side - K.w : (w - K.w) / 2;
 		/* the chat's newest lines hold the top left */
-		K.ay = Pt(mod_on(&MOD_CHAT) && K.ax < Pt(CHAT_W) ? CHAT_H :
-								   TOP);
+		K.ay = Pt(mods_blocks(MOD_BLOCK_CHAT_LOG) && K.ax < Pt(CHAT_W) ?
+				  CHAT_H :
+				  TOP);
 	}
 	K.ax = SDL_clamp(K.ax, 0.0f, SDL_max(0.0f, w - K.w));
 	K.ay = SDL_clamp(K.ay, 0.0f, SDL_max(0.0f, h - K.h));

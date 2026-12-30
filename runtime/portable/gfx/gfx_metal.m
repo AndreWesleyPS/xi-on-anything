@@ -54,6 +54,7 @@
 
 #include "../cachedir.h"
 #include "../gfx.h"
+#include "../recfile.h"
 #include "gfx_fx.h"
 #include "gfx_key.h"
 #include "gfx_msl.h"
@@ -186,6 +187,7 @@ static id<MTLDevice> made(int kind, const char *what)
 }
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
+const struct gfx_share *gfx_share;
 static SDL_MetalView g_view;
 static int g_bc; /* the GPU samples BC (DXT): every Mac, and M-series iPads */
 static struct {
@@ -2021,11 +2023,7 @@ static void record_job(const PipeJob *j)
 	if (j->nps)
 		memcpy(w, j->ps, 4u * j->nps);
 	dispatch_async(g_pipe_file_queue, ^{
-		FILE *f = fopen(g_pipe_cache, "ab");
-		if (f) {
-			fwrite(rec, 1, n, f);
-			fclose(f);
-		}
+		recfile_append(g_pipe_cache, rec, n);
 		free(rec);
 	});
 }
@@ -2073,34 +2071,26 @@ static void queue_job(const PipeKey *k, const uint32_t *vs, uint32_t nvs,
 static void prewarm_pipelines(void)
 {
 	char path[900];
-	if (!cache_dir(path, sizeof path))
+	struct pipe_rec r;
+	size_t size, at = 0;
+	uint32_t n = 0;
+
+	if (!cache_dir(path, sizeof(path)))
 		return;
-	snprintf(g_pipe_cache, sizeof g_pipe_cache, "%s/pipelines.v1", path);
-	FILE *f = fopen(g_pipe_cache, "rb");
-	if (!f)
-		return;
-	uint32_t n = 0, hdr[2];
-	while (fread(hdr, 4, 2, f) == 2 && hdr[0] == PIPE_MAGIC &&
-	       hdr[1] == sizeof(PipeKey)) {
+	snprintf(g_pipe_cache, sizeof(g_pipe_cache), "%s/pipelines.v1", path);
+	uint8_t *recs = recfile_load(g_pipe_cache, pipe_rec_size, &size);
+
+	while (pipe_rec_next(recs, size, &at, PIPE_MAGIC, sizeof(PipeKey),
+			     &r)) {
 		PipeKey k;
-		uint32_t nvs = 0, nps = 0, *vs = NULL, *ps = NULL;
-		int ok = fread(&k, sizeof k, 1, f) == 1 &&
-			 fread(&nvs, 4, 1, f) == 1 && nvs <= 65536;
-		if (ok && nvs)
-			vs = (uint32_t *)malloc(4u * nvs),
-			ok = fread(vs, 4, nvs, f) == nvs;
-		ok = ok && fread(&nps, 4, 1, f) == 1 && nps <= 65536;
-		if (ok && nps)
-			ps = (uint32_t *)malloc(4u * nps),
-			ok = fread(ps, 4, nps, f) == nps;
-		if (ok)
-			queue_job(&k, vs, nvs, ps, nps, 0), n++;
-		free(vs);
-		free(ps);
-		if (!ok)
-			break;
+
+		memcpy(&k, r.key, sizeof(k));
+		queue_job(&k, r.vs, r.nvs, r.ps, r.nps, 0);
+		n++;
 	}
-	fclose(f);
+	free(recs);
+	if (!n)
+		return;
 	fprintf(stderr,
 		"[recomp] gfx: building %u pipelines from %s in the background\n",
 		n, g_pipe_cache);
@@ -7491,20 +7481,30 @@ static void scene_pipe_start(ScenePipe *e, MTLRenderPipelineDescriptor *pd,
 
 #define SCENE_PIPE_MAGIC 0x314E4353u /* "SCN1" */
 
+struct scene_rec {
+	uint32_t magic, kind;
+	uint64_t key;
+};
+
+static size_t scene_rec_size(const uint8_t *p, size_t n)
+{
+	struct scene_rec r;
+
+	if (n < sizeof(r))
+		return 0;
+	memcpy(&r, p, sizeof(r));
+	return r.magic == SCENE_PIPE_MAGIC ? sizeof(r) : 0;
+}
+
 /* Add a key to the file, to be built at the next start-up. */
 static void scene_pipe_record(uint32_t kind, uint64_t key)
 {
 	if (!g_scene_pipe_file[0] || scene_pipe_sync())
 		return;
 	dispatch_async(g_pipe_file_queue, ^{
-		FILE *f = fopen(g_scene_pipe_file, "ab");
-		uint32_t h[2] = { SCENE_PIPE_MAGIC, kind };
+		struct scene_rec rec = { SCENE_PIPE_MAGIC, kind, key };
 
-		if (!f)
-			return;
-		fwrite(h, 4, 2, f);
-		fwrite(&key, 8, 1, f);
-		fclose(f);
+		recfile_append(g_scene_pipe_file, &rec, sizeof(rec));
 	});
 }
 
@@ -7517,25 +7517,26 @@ static id<MTLRenderPipelineState> chars_pipe(uint64_t key, int record);
 static void scene_pipes_prewarm(void)
 {
 	char path[900];
-	uint32_t h[2], n = 0;
-	uint64_t key;
-	FILE *f;
+	struct scene_rec r;
+	uint32_t n = 0;
+	size_t size;
 
 	if (scene_pipe_sync() || !cache_dir(path, sizeof path))
 		return;
 	snprintf(g_scene_pipe_file, sizeof g_scene_pipe_file,
 		 "%s/scene_pipelines.v1", path);
-	f = fopen(g_scene_pipe_file, "rb");
-	if (!f)
+	uint8_t *recs = recfile_load(g_scene_pipe_file, scene_rec_size, &size);
+
+	if (!recs)
 		return;
-	while (fread(h, 4, 2, f) == 2 && h[0] == SCENE_PIPE_MAGIC &&
-	       h[1] <= 1 && fread(&key, 8, 1, f) == 1) {
-		if (h[1] == 0 && world_init())
-			world_pipe(key, 0), n++;
-		else if (h[1] == 1 && chars_init())
-			chars_pipe(key, 0), n++;
+	for (size_t at = 0; at < size; at += sizeof(r)) {
+		memcpy(&r, recs + at, sizeof(r));
+		if (r.kind == 0 && world_init())
+			world_pipe(r.key, 0), n++;
+		else if (r.kind == 1 && chars_init())
+			chars_pipe(r.key, 0), n++;
 	}
-	fclose(f);
+	free(recs);
 	fprintf(stderr,
 		"[recomp] gfx: building %u scene renderer pipelines in the background\n",
 		n);
@@ -11561,6 +11562,10 @@ static id<MTLTexture> up_tex(GfxTex *t, MTLTextureUsage extra)
 static void up_sync(GfxTex *bb)
 {
 	static int defaults;
+	static float shown_was = 1.0f;
+	float shown = bb && gfx_share ? gfx_share->scale(bb->w, bb->h) : 1.0f;
+	/* the whole frame is drawn small, so there is nothing to scale up */
+	int small = shown < 0.999f;
 
 	/*
 	 * Anti-aliasing: FXAA (aa) at render scale 1, MetalFX's temporal below
@@ -11576,8 +11581,10 @@ static void up_sync(GfxTex *bb)
 		}
 	}
 	int mode = g_fxs.upscale >= 1.5f ? 2 : g_fxs.upscale >= 0.5f ? 1 : 0;
-	float scale = gfx_render_scale();
+	float scale = small ? 1.0f : gfx_render_scale();
 
+	if (small)
+		mode = 0;
 	if (mode == 2 && scale >= 0.999f && g_fxs.upscale_native < 0.5f)
 		mode = 0;
 	/*
@@ -11595,8 +11602,15 @@ static void up_sync(GfxTex *bb)
 	    up_lib())
 		mode = 3;
 	uint32_t ow = bb ? bb->w : 0, oh = bb ? bb->h : 0;
-	uint32_t iw = (uint32_t)(ow * scale + 0.5f) & ~1u,
-		 ih = (uint32_t)(oh * scale + 0.5f) & ~1u;
+	float size = small ? shown : scale;
+	uint32_t iw = (uint32_t)(ow * size + 0.5f) & ~1u,
+		 ih = (uint32_t)(oh * size + 0.5f) & ~1u;
+	if (shown != shown_was) {
+		fprintf(stderr, "[recomp] gfx: shown at %ux%u\n", iw, ih);
+		gfx_up_reset("the shown size changed");
+		g_up.prev_serial = 0;
+		shown_was = shown;
+	}
 	if (iw < 64 || ih < 64 || iw > 8192 || ih > 8192)
 		mode = 0;
 	if (mode != g_up.mode ||
@@ -11631,9 +11645,10 @@ static void up_sync(GfxTex *bb)
 	gfx_up_jitter(g_up.jit);
 	int remade = 0;
 	for (GfxTex *t = g_targets; t; t = t->next_target) {
-		int want = mode && t != bb && t->world_seen &&
-			   t->type == GFX_TEX_2D && t->levels == 1 &&
-			   t->w == g_up.world_w && t->h == g_up.world_h;
+		int world = t != bb && t->world_seen && t->w == g_up.world_w &&
+			    t->h == g_up.world_h;
+		int want = (small ? world || t == bb : mode && world) &&
+			   t->type == GFX_TEX_2D && t->levels == 1;
 		uint32_t pw = want ? iw : t->w, ph = want ? ih : t->h;
 		if (want == t->virt && t->tex.width == pw &&
 		    t->tex.height == ph)
@@ -14211,8 +14226,20 @@ void gfx_present(GfxTex *bb)
 #if !TARGET_OS_IPHONE
 			bench_setup();
 			int covered_shown = 0;
+			uint64_t share_id = 0;
+			int shared = 0;
 
-			if (bench_skip()) {
+			if (gfx_share) {
+				gfx_cpu_enter(GFX_CPU_ACQUIRE);
+				out = (id<MTLTexture>)gfx_share->target(
+					g_dev, (uint32_t)bb->tex.width,
+					(uint32_t)bb->tex.height, &share_id);
+				gfx_cpu_leave(GFX_CPU_ACQUIRE);
+				shared = out != nil;
+			}
+			if (shared) {
+				gfx_present_holds = 0;
+			} else if (bench_skip()) {
 				out = bench_target();
 				gfx_present_holds = 0;
 			} else {
@@ -14370,6 +14397,12 @@ void gfx_present(GfxTex *bb)
 					[cmd() presentDrawable:drawable];
 				else if (drawable)
 					present_at(drawable, gfx_present_at_ns);
+				if (shared)
+					[cmd() addCompletedHandler:^(
+						       id<MTLCommandBuffer> c) {
+						(void)c;
+						gfx_share->ready(share_id);
+					}];
 #endif
 				bb->used = g_serial;
 			}

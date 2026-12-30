@@ -29,6 +29,7 @@
 #include "chat.h"
 #include "events.h"
 #include "keys.h"
+#include "life.h"
 #include "xi.h"
 
 #define CHAT_MODE 207
@@ -521,7 +522,8 @@ static int hook(const void *ev, int ww, int wh)
 	}
 	case SDL_EVENT_MOUSE_WHEEL: {
 		float mx, my;
-		SDL_GetMouseState(&mx, &my);
+
+		user32_mouse(&mx, &my);
 		return mouse(0x20A, mx, my, (int)(e->wheel.y * 120));
 	}
 	case SDL_EVENT_KEY_DOWN:
@@ -720,6 +722,7 @@ static void quit(void)
 {
 	if (g_on_quit)
 		g_on_quit();
+	life_run(LIFE_SHUTDOWN);
 }
 
 void xi_input_init(void)
