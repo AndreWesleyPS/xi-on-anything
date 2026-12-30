@@ -153,6 +153,7 @@
 #include "frametrace.h"
 #include "addons/addons.h"
 #include "svc/game.h"
+#include "svc/skin.h"
 #include "svc/packets.h"
 #include "svc/res.h"
 #include "svc/svc.h"
@@ -2774,6 +2775,10 @@ int main(int argc, char **argv)
 	if ((bundled_tex_env && bundled_tex_env[0] == '0') ||
 	    !bundled_path(argv[0], "textures", bundled_tex, sizeof bundled_tex))
 		bundled_tex[0] = 0;
+	static char fonts_dir[1100];
+
+	if (bundled_path(argv[0], "fonts", fonts_dir, sizeof(fonts_dir)))
+		skin_fonts_dir(fonts_dir);
 	const char *server_name =
 		NULL; /* --server as given, for the sign-in screen; with a PlayOnline
                                      * session, a private PlayOnline server the game's hosts go to */

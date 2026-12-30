@@ -158,6 +158,10 @@ A mod that draws its own interface in place of the game's uses:
   it runs but nothing it draws shows. A hidden window keeps its logic and
   takes keys, and the pointer passes through it. `FFXI_WINDOW_NAMES=1` logs
   the names. `FFXI_HIDE_WINDOWS=compass,logwindo` hides some without a mod.
+- **skin** (`skin.h`): draw the game's own interface yourself, quad by quad.
+  The renderer shows the mod each quad of a sheet it asked for, and the mod
+  swaps the art, moves it, or drops it and draws its own glyphs and shapes
+  in the same place. `mods/hdui` works this way.
 - **draw layers** (`draw.h`): a draw step goes under everything the addons
   draw, with their drawing, or over their windows (a pointer).
 - **claims** (`claims.h`): one owner for the cursor (the game's and the
