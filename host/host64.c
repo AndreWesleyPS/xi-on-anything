@@ -202,6 +202,13 @@
 #include "kzpose.h"
 #include "mathfast.h"
 #include "uifast.h"
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
+#include "actfast.h"
+#include "fxdraw.h"
+#include "fxfast.h"
+#include "mapfast.h"
+#include "occl.h"
+#endif
 #include "uipkt.h"
 #ifdef FFXI_WII
 #include "wii_wide.h"
@@ -209,9 +216,17 @@
 #include "gxchars.h"
 #include "gxchars_core.h"
 #include "gxworld.h"
+#ifdef GEKKO
+#include "page_fetch.h"
+#include "usb_kbd.h"
+#endif
 #include "gxzone.h"
 #include "host_wii.h"
+#include "load_screen.h"
 #include "memsites.h"
+#endif
+#ifdef XI_WII_GAME_TEST
+#include "game_parts.h" /* tests/wii: stands in for the console */
 void codesets_frame(void); /* runtime/portable/codesets.c */
 #endif
 #include "ps2fix.h"
@@ -361,7 +376,15 @@ extern GuestFn rt_wrap_probe_test;
 extern const GuestFn rt_orig_probe_test;
 static void probe_test(Guest *g)
 {
+#ifdef FFXI_WII
+	int hidden = occl_probe(g);
+#endif
+
 	d3d8_probe_test(g, rt_orig_probe_test, (rt_arg(g, 7) & 0xFFu) != 0);
+#ifdef FFXI_WII
+	if (hidden)
+		g->eax = 0;
+#endif
 }
 #endif
 
@@ -441,7 +464,7 @@ static uint32_t com_call(uint32_t obj, unsigned slot, unsigned nargs,
  * Android starts at 30, because a phone runs hot and on battery, until the
  * player picks another (modern.cfg).
  */
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(FFXI_WII)
 static uint32_t g_fps_divisor = 2, g_fps_global;
 #else
 static uint32_t g_fps_divisor = 1, g_fps_global;
@@ -1545,7 +1568,7 @@ static void setup_cull_prime(void)
 	       FFXI_BUILD);
 #endif
 }
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 #include "ps2limits.inc"
 #else
 #include "gxshadow.inc"
@@ -1639,14 +1662,14 @@ static void shadow_focus(void)
 	FocusWeather f;
 	memset(&f, 0, sizeof f);
 	float *p = f.p;
-	f.has_p = e && xi_game_rd(e + 4, p, 3 * sizeof *p) && isfinite(p[0]) &&
-		  isfinite(p[1]) && isfinite(p[2]);
+
+	for (int i = 0; e && i < 3; i++)
+		p[i] = rdf32(e + 4 + 4 * i);
+	f.has_p = e && isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]);
 	/* party member 0's Zone: the player's zone */
 	uint32_t m = xi_game_party_member(0);
-	uint16_t zone = 0;
 
-	if (m && xi_game_rd(m + 0x32, &zone, sizeof(zone)))
-		f.zone = zone;
+	f.zone = m ? xi_game_rd16(m + 0x32) : 0;
 	/*
 	 * The weather, from the newer of the zone-in (0x00A, +0x68) and the
 	 * weather change (0x057, +0x08). The addon host keeps these packets.
@@ -2218,7 +2241,7 @@ static void watermark_life(void)
 	watermark_frame();
 }
 
-#if defined(FFXI_WII) && defined(HAVE_CHARS_CAP)
+#if defined(HAVE_CHARS_CAP)
 static void chars_cap_life(void)
 {
 	if (g_cap_mode)
@@ -2298,9 +2321,22 @@ static const struct {
 	{ LIFE_ORDER_FIXES, "gxshadow", gxshadow_frame },
 #ifdef FFXI_WII
 	{ LIFE_ORDER_FIXES, "gxzone", gxzone_frame },
+#endif
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 	{ LIFE_ORDER_FIXES, "dispobj", dispobj_frame },
+#endif
+#ifdef FFXI_WII
 	{ LIFE_ORDER_FIXES, "fastsqrt", fastsqrt_frame },
 	{ LIFE_ORDER_FIXES, "gxworld", gxworld_frame },
+#endif
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
+	{ LIFE_ORDER_FIXES, "actfast", actfast_frame },
+	{ LIFE_ORDER_FIXES, "fxdraw", fxdraw_frame },
+	{ LIFE_ORDER_FIXES, "fxfast", fxfast_frame },
+	{ LIFE_ORDER_FIXES, "mapfast", mapfast_frame },
+#endif
+#ifdef FFXI_WII
+	{ LIFE_ORDER_FIXES, "occl", occl_frame },
 #endif
 	{ LIFE_ORDER_UI, "modern", modern_life },
 	{ LIFE_ORDER_UI, "cexi", cexi_frame },
@@ -2309,14 +2345,18 @@ static const struct {
 	{ LIFE_ORDER_LATE, "loaded", loaded_frame },
 	{ LIFE_ORDER_LATE, "discord", discord_frame },
 	{ LIFE_ORDER_LATE, "watermark", watermark_life },
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 	{ LIFE_ORDER_LATE, "heap log", heap_log_frame },
 	{ LIFE_ORDER_LATE, "visit log", visit_log_poll },
 	{ LIFE_ORDER_LATE, "fault map", faultmap_frame },
 #ifdef HAVE_CHARS_CAP
 	{ LIFE_ORDER_LATE, "chars cap", chars_cap_life },
 #endif
+#endif
+#ifdef FFXI_WII
 	{ LIFE_ORDER_LATE, "memsites", memsites_frame },
+#endif
+#ifdef XI_WII_GAME_TEST
 	{ LIFE_ORDER_LATE, "codesets", codesets_frame },
 #endif
 #ifdef FFXI_MOBILE
@@ -2370,11 +2410,19 @@ static void present_hook(void)
 	 */
 	uint32_t limit = g_fps_addon < 0 ? g_fps_limit : 0;
 
+#ifdef FFXI_WII
+	/* Keep slow frames at wall-clock speed under the Wii's 30 fps cap. */
+	if (want <= 2) {
+		want = frame_supported() ? 0 : 2;
+		limit = 30;
+	}
+#else
 	if (g_fps_addon < 0 && want == 1 && frame_supported())
 		want = 0, limit = 60;
 	/* 30 too, where frame.c paces frames to the display's refreshes */
 	if (g_fps_addon < 0 && want == 2 && frame_display_able())
 		want = 0, limit = 30;
+#endif
 	/* uncapped behind another app: held lower, so it costs less */
 	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
 		limit = bg_fps();
@@ -3274,6 +3322,10 @@ int main(int argc, char **argv)
 		lsb.server = game_server;
 		lsb.trust_name =
 			server_name; /* the saved trust token's key; none without --server */
+#ifdef FFXI_WII
+		xi_load_step(XI_LOAD_SIGN_IN,
+			     server_name ? server_name : "the server");
+#endif
 		int ok = lsb_login(&lsb, err, sizeof err);
 		memset(pw, 0, sizeof pw);
 		if (!ok) {
@@ -3282,6 +3334,9 @@ int main(int argc, char **argv)
 		}
 	}
 
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_MEMORY, NULL);
+#endif
 	if (!gwin_init()) {
 		fprintf(stderr, "cannot reserve the guest window\n");
 		return 1;
@@ -3551,6 +3606,9 @@ int main(int argc, char **argv)
 			gamecore_set_root(full);
 	}
 
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_GAME, NULL);
+#endif
 	/* load the images before the heap spreads through the low window */
 	snprintf(path, sizeof path, "%s%cFFXiMain.dll", host_game,
 		 plat_path_sep);
@@ -3567,6 +3625,9 @@ int main(int argc, char **argv)
 	gamecore_init();
 	geometry_hooks_init();
 	probe_hooks_init();
+#ifdef FFXI_WII
+	occl_setup();
+#endif
 	d3d8_setup();
 	host_frame_add();
 	d3d8_set_present_hook(present_hook);
@@ -3622,6 +3683,10 @@ int main(int argc, char **argv)
 	envfast_setup();
 #ifdef FFXI_WII
 	gxzone_setup();
+#ifdef GEKKO
+	xi_page_fetch_start();
+	xi_usb_kbd_start();
+#endif
 	{
 		/* rt_lookup_any keeps the thunks' targets. */
 		const char *ln = getenv("FFXI_LOOKUP_NEG");
@@ -3631,6 +3696,12 @@ int main(int argc, char **argv)
 	}
 	fastsqrt_setup();
 	gxworld_setup();
+#endif
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
+	actfast_setup();
+	fxdraw_setup();
+	fxfast_setup();
+	mapfast_setup();
 #endif
 	frame_setup();
 #ifdef XI_GFX_NULL
@@ -3643,7 +3714,7 @@ int main(int argc, char **argv)
 	}
 #endif
 	setup_cull_prime();
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 	setup_ps2_heap();
 #else
 	gxshadow_setup();
@@ -3748,6 +3819,9 @@ int main(int argc, char **argv)
 		       sampler_start(sample) ? "on" : "cannot write it");
 #endif
 	uint32_t start[2] = { gamecore_object(), out };
+#ifdef FFXI_WII
+	xi_load_step(XI_LOAD_VIDEO, NULL);
+#endif
 	xi_host_game_started = 1;
 	hr = com_call(entry, 3, 2, start);
 	const char *message = NULL;

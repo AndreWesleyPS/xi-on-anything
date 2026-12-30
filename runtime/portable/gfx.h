@@ -206,6 +206,8 @@ struct GfxPalStats {
 	uint64_t groups, halves, calls, refs;
 	uint64_t fell[8]; /* groups left to the CPU path, by GFX_PAL_FELL_* */
 	uint64_t nothing, skin_failed;
+	/* groups drawn with their point lights made one light (palskin_lamp) */
+	uint64_t relit;
 };
 
 enum {
@@ -229,6 +231,31 @@ struct GfxPalSkin {
 		      const float *out[2]);
 	int (*skin)(void *owner, struct GfxNative *h0, struct GfxNative *h1);
 	struct GfxPalStats *st;
+	/*
+	 * NULL, or the draw may take its coordinate from the normal: each
+	 * half's texture matrices (GXC_PAL_ENV_BYTES each) from its block b
+	 * and the stage's own matrix
+	 */
+	int (*env)(void *owner, const float *const b[2], const float tg[2][4],
+		   const float *out[2]);
+};
+
+struct GfxCastMesh;
+/*
+ * the ground a character's shadow falls on, for GX to lay it there: M (world to
+ * the shadow's u, height, v) and the meshes, each a list of triangles whose
+ * corners words gives (three floats each, in the world), named by key
+ */
+struct GfxCast {
+	float m[16];
+	const struct GfxCastMesh *mesh;
+	uint32_t n;
+	const uint32_t *(*words)(const struct GfxCastMesh *g);
+};
+struct GfxCastMesh {
+	uint64_t key;
+	uint32_t tris;
+	uint32_t inst, mesh; /* the caller's */
 };
 
 /* One mesh of an actor's ground shadow. */
@@ -271,6 +298,8 @@ struct GfxNative {
 	void (*held)(void *owner, int32_t bytes);
 	/* normals and colour 0 as four words each; make: build them now */
 	const uint32_t *(*vtx)(void *owner, uint32_t *n, int make);
+	/* Borrow packed XYZ until the next call. */
+	const float *(*positions)(void *owner, uint32_t *n);
 	uint32_t vtx_key; /* a hash of the vertices; the device caches by it */
 	void *owner;
 	/*
@@ -291,9 +320,10 @@ struct GfxNative {
 	 * over sverts (six GX words a vertex: x y z rgba u v). result[0] is
 	 * set to 1 when drawn; otherwise the caller draws each record.
 	 * result[1] the device's begin refusal + 1, [2] draws begun again,
-	 * [3] records dropped.
+	 * [3] records dropped. With cast, no records: the ground's meshes.
 	 */
 	uint8_t shadow;
+	const struct GfxCast *cast;
 	const struct GfxShadowRec *srec;
 	uint32_t nsrec;
 	const uint32_t *sverts;
@@ -301,6 +331,11 @@ struct GfxNative {
 	/* a group skinned by GX's matrix palette, and its segment */
 	const struct GfxPalSkin *pal;
 	uint32_t pal_seg;
+	/*
+	 * the ops' indices in all and the largest, where the caller has them
+	 * (FFXI_GX_CHARS_FAST bit 4); idx_all 0: not given
+	 */
+	uint32_t idx_all, idx_top;
 };
 
 /* What the game is drawing, from its stack (GfxDraw.kind). */
@@ -348,6 +383,9 @@ typedef struct GfxDraw {
 	 */
 	uint8_t chars;
 	uint8_t kind; /* GFX_KIND_*, with FFXI_GX_DRAWKINDS; 0 not known */
+	uint8_t effect; /* an effect's own mesh (d3d8_host_effect) */
+	uint64_t kept; /* a name for its state (struct GfxKept), 0 none */
+	uint64_t kept_own; /* that of a town's piece, but for its light */
 #endif
 	int32_t zbias; /* D3DRS_ZBIAS */
 	uint32_t stencil_ref;
@@ -449,6 +487,35 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 /* Clear(Count, pRects, Flags, Color, Z, Stencil) within the viewport (D3DVIEWPORT8). */
 void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	       uint32_t color, float z, uint32_t stencil, const uint32_t vp[6]);
+/*
+ * on: draws that sample the target they draw into share one copy of it, made at
+ * the first of them (the Wii's back end; NULL elsewhere)
+ */
+void gfx_feedback_hold(int on);
+/* Draws at the farthest depth, for the sky (wl_gx_direct_viewport_far) */
+void gfx_sky(int on);
+
+/*
+ * An effect's draw whose state may be known by its name: everything but its
+ * place, its texture factor and its mesh. 1 drawn, 0 draw it as any other,
+ * with the name in GfxDraw.kept.
+ */
+struct GfxKept {
+	uint64_t key;
+	const float *wv, *proj;
+	const uint32_t *vp;
+	const struct GfxBuf *buf; /* NULL: one the game writes as it draws, */
+	const void *data; /* and these are the vertices */
+	uint32_t at, stride, prim, count, factor;
+	uint32_t fog[4]; /* start, end and density as float bits, colour */
+	int fresh; /* something else was drawn, or the target changed, since */
+};
+int gfx_kept_draw(const struct GfxKept *q);
+struct D3d8OwnLight;
+struct GfxNative;
+/* A lit piece of the town whose list has its light (gfx_gx_own.h). */
+int gfx_kept_own(const struct GfxKept *q, const struct GfxNative *x,
+		 const struct D3d8OwnLight *in);
 void gfx_draw(const GfxDraw *d);
 /* The camera and light of a frame's 3D scene, as the scene effects need them. */
 typedef struct GfxScene {

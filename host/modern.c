@@ -5745,16 +5745,19 @@ int xi_chars_cap_mode(void)
 }
 
 /*
- * The Config profile: the PS2 client's settings, or the nearest this client
- * has, set as the Config menu would after each zone-in and held for
+ * The Config profile: settings for a machine as small as the PS2, set as the
+ * Config menu would after each zone-in and held for
  * FFXI_PS2_HOLD_SECS (120). The character's cnf.dat is read after the
  * defaults, so a value set in the lobby would not last. With FFXI_PS2 on:
  *   60 = 25   characters drawn, only with the character cap off
  *             (FFXI_WII_CHARCAP=0); with it on, host64.c's chars_cap sets
  *             the cap every frame and the profile leaves 60 alone
- *   62 = 10   draw distance
+ *   62 = 10   draw distance: 0.7 of the zone's, and half of that in zones
+ *             with a range over 500
  *   63 = 1    footstep effects off
  *   200 = 0   the blur effect off (a full-screen pass)
+ * The PS2 itself drew more: 62 = 25 its whole zone, 63 = 0 its footsteps and
+ * 58 = 2 a projected shadow for each character, with 64 = 3.
  * FFXI_PS2_<id>=<v> sets another value, FFXI_PS2_<id>=- leaves one alone.
  * The game saves its values into cnf.dat at logout, so the character's own
  * values are kept in <data dir>/ps2-<character id>.cfg the first time one is
@@ -5860,7 +5863,7 @@ static void ps2_setup(void)
 		fprintf(stderr, "[ps2] the Config profile:%s\n", list);
 }
 
-static int config_get(int id)
+static int ps2_config_get(int id)
 {
 	return (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ (uint32_t)id });
 }
@@ -5868,7 +5871,7 @@ static int config_get(int id)
 /* Whether the game has its Config yet (setting 60 is in its range). */
 static int config_there(void)
 {
-	int v = config_get(60);
+	int v = ps2_config_get(60);
 
 	return v >= 25 && v <= 51;
 }
@@ -5900,7 +5903,7 @@ static int ps2_config_one(int id)
 
 	if (want < 0 && own < 0)
 		return 0;
-	cur = config_get(id);
+	cur = ps2_config_get(id);
 	if (cur == target) {
 		if (want >= 0)
 			return 0;
@@ -5917,7 +5920,7 @@ static int ps2_config_one(int id)
 	}
 	guest_call(CONFIG_SET, 2,
 		   (uint32_t[]){ (uint32_t)id, (uint32_t)target });
-	got = config_get(id);
+	got = ps2_config_get(id);
 	fprintf(stderr, "[ps2] config %d: %d -> %d%s\n", id, cur, got,
 		got != target ? " (not taken: out of its range?)" :
 		want < 0      ? " (the character's own again)" :
@@ -5975,7 +5978,7 @@ int xi_config_get(int id)
 {
 	if (!FFXI_MODERN || id < 0 || id >= PS2_IDS || !config_ready())
 		return -1;
-	return config_get(id);
+	return ps2_config_get(id);
 }
 
 int xi_config_want(int id)
@@ -6013,7 +6016,7 @@ int xi_config_lever(int id, int v)
 		g_ps2_wants = 1;
 	if (!config_ready())
 		return -1;
-	cur = config_get(id);
+	cur = ps2_config_get(id);
 	own = g_ps2_own[id];
 	target = v >= 0 ? v : own;
 	if (target < 0 || cur == target) {
@@ -6029,7 +6032,7 @@ int xi_config_lever(int id, int v)
 	}
 	guest_call(CONFIG_SET, 2,
 		   (uint32_t[]){ (uint32_t)id, (uint32_t)target });
-	got = config_get(id);
+	got = ps2_config_get(id);
 	fprintf(stderr, "[ps2] config %d: %d -> %d (a lever%s)%s\n", id, cur,
 		got, v < 0 ? ": the character's own again" : "",
 		got != target ? " (not taken: out of its range?)" : "");

@@ -45,6 +45,10 @@
 #include "../gwin.h"
 #include "../cachedir.h"
 #include "../plat.h"
+#if defined(FFXI_WII) && !defined(XI_WII_FP_EXACT)
+#include "mat4_wii.h"
+static int g_paired_matrix;
+#endif
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "../gfx/gfx_gx.h"
 #include "../gfx/gfx_z4hoist.h"
@@ -60,6 +64,9 @@
 #include "build.h" /* FFXI_BUILD: the draw kinds' ranges are one build's */
 #endif
 #include "d3d8_cmd.h" /* the D3D calls recorded for a worker thread (FFXI_D3D_WORKER), or run at once */
+#if defined(FFXI_WII)
+#include "d3d8_slow.h"
+#endif
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -491,6 +498,10 @@ typedef struct Obj {
 	GfxTex *gpu; /* textures, render targets, depth surfaces */
 	GfxBuf *gbuf; /* static vertex and index buffers: the GPU's copy */
 	uint8_t gbuf_dirty; /* ... which a lock that writes makes stale */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint8_t unsettled; /* times a settled buffer was written again */
+	uint32_t write_frame; /* its last lock that writes */
+#endif
 	uint32_t serial; /* vertex and index buffers: new at creation and at every lock that writes (range_cached) */
 	uint8_t face, level; /* surfaces of a texture: where in it */
 	uint8_t dirty; /* surfaces of a texture: guest memory is newer than the GPU's copy */
@@ -617,8 +628,21 @@ static int ws_on(void)
 	return g_ws.on;
 }
 
+static uint32_t g_presents; /* the frames shown */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+static uint8_t g_effect_draw; /* d3d8_host_effect */
+static uint64_t g_kept_key; /* the effect draw's state (d3d8_fxkeep.h) */
+static uint64_t g_kept_own; /* or that of a lit piece of the town */
+static uint32_t g_kept_same; /* changes of a state no such name covers */
+static inline int kept_leaves_out(uint32_t i)
+{
+	return i == 60 || i == 34 || (i >= 36 && i <= 38);
+}
+#endif
+
 static void ws_frame(void)
 {
+	g_presents++;
 	if (!ws_on())
 		return;
 	g_ws.frame++, g_ws.frames++;
@@ -712,8 +736,14 @@ static void ws_frame(void)
 
 /* The objects, in pages that never move (a d3d8 worker thread may hold an Obj* while the game's thread makes
  * more): object i is OBJ_AT(i). */
+#ifdef FFXI_WII
+/* pages small enough for the memory kept back for small requests */
+#define OBJ_PAGE 64u
+#define OBJ_PAGES 2048u
+#else
 #define OBJ_PAGE 1024u
 #define OBJ_PAGES 256u
+#endif
 static Obj *g_obj_pages[OBJ_PAGES];
 #define OBJ_AT(i) (&g_obj_pages[(i) / OBJ_PAGE][(i) % OBJ_PAGE])
 static uint32_t g_nobjs, g_free_hint = 1;
@@ -786,6 +816,7 @@ static void zp_present(void);
 static void cq_present(void);
 static uint32_t g_cgen;
 static int g_zgx_market;
+static uint32_t g_locked_vbs;
 static inline void obj_gpu(Obj *o, GfxTex *g)
 {
 	o->gpu = g;
@@ -812,10 +843,17 @@ static uint32_t obj_new(int kind)
 			abort();
 		}
 		/* the page of the next one or two (index 0 and the first object, at the start) */
-		for (uint32_t k = g_nobjs; k <= g_nobjs + 1; ++k)
-			if (!g_obj_pages[k / OBJ_PAGE])
-				g_obj_pages[k / OBJ_PAGE] =
-					(Obj *)calloc(OBJ_PAGE, sizeof(Obj));
+		for (uint32_t k = g_nobjs; k <= g_nobjs + 1; ++k) {
+			Obj **page = &g_obj_pages[k / OBJ_PAGE];
+
+			if (!*page)
+				*page = (Obj *)calloc(OBJ_PAGE, sizeof(Obj));
+			if (!*page) {
+				rt_log("[recomp] d3d8: no memory for object %u\n",
+				       k);
+				abort();
+			}
+		}
 		if (!g_nobjs) {
 			/* index 0 is never an object */
 			OBJ_AT(0)->kind = O_FREE;
@@ -872,6 +910,8 @@ static uint32_t g_zseg;
  * forgetting them)
  */
 static uint32_t g_zseg_mut;
+/* the g_zseg a character hit's checks hold for (d3d8_wii_host.inc g_ch) */
+static uint32_t g_ch_seg;
 static inline void zseg_forget(void)
 {
 	g_zseg++;
@@ -1018,6 +1058,10 @@ static void obj_destroy(Obj *o)
 	uint32_t idx = rd32(o->guest + 4);
 	wr32(o->guest, 0);
 	gheap_free(o->guest);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (o->vb_locks)
+		--g_locked_vbs;
+#endif
 	o->kind = O_FREE;
 	if (idx < g_free_hint)
 		g_free_hint = idx;
@@ -2367,13 +2411,10 @@ static inline int lc_geom_differs(const uint32_t *a, const uint32_t *b)
  * matrix's. Values, not generations, are in the key.
  */
 static uint32_t g_rgen = 1, g_lgen = 1, g_world_gen = 1;
-/*
- * g_lval: the lights' values' generation (any word of a light of the device's
- * state, an enable, the material, the AMBIENT render state, a bulk store): the
- * light set's copy and key are made again when it, VIEW's or lightcache's epoch
- * moved
- */
+/* The light key also depends on the material and ambient colour. */
 static uint32_t g_lval = 1;
+/* Light words can change without changing the slot's type or geometry. */
+static uint32_t g_light_words;
 /*
  * g_zgen: the generation of what a zone draw reads of the state that V and the
  * per-draw values are not (zp_read_set, below): bumped by the same stores as
@@ -2511,6 +2552,7 @@ static void lc_light_store(const State *s, uint32_t i, uint32_t *dst,
 			}
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_lval++;
+			g_light_words++;
 #endif
 			memcpy(dst, words, 104);
 		}
@@ -2605,6 +2647,23 @@ int d3d8_lightcache_dry_get(void)
 	lc_enabled();
 	return g_lightcache_dry;
 }
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+void d3d8_copies(uint32_t kb[3], uint32_t n[3])
+{
+	for (int k = 0; k < 3; ++k)
+		kb[k] = n[k] = 0;
+	for (uint32_t i = 1; i < g_nobjs; ++i) {
+		const Obj *o = OBJ_AT(i);
+		int k = o->kind == O_VB ? 0 : o->kind == O_IB ? 1 : 2;
+
+		if (o->kind == O_FREE || !o->mem)
+			continue;
+		kb[k] += (o->size + 1023u) >> 10;
+		n[k]++;
+	}
+}
+#endif
+
 void d3d8_lightcache_stats(uint64_t out[3])
 {
 	out[0] = g_lc_stats.lights, out[1] = g_lc_stats.hits,
@@ -2788,6 +2847,7 @@ static inline void st_rs(State *s, uint32_t i, uint32_t v)
 		else
 			g_pb_sgen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		g_kept_same += kept_leaves_out(i);
 		if (rs_is_r(i))
 			rs_in_zp(i) && !(g_hoist_mut & ZPM_ZGEN_OUT) ?
 				R_BUMP() :
@@ -3370,6 +3430,11 @@ static void IDirect3D8_CreateDevice(Guest *g)
 		d->pp[i] = rd32(ARG(5) + 4u * (uint32_t)i);
 	d->hwnd = d->pp[6] ? d->pp[6] : ARG(3);
 	d->behavior = ARG(4);
+	/*
+	 * The Wii's fixed-precision translation requires 53-bit results.
+	 * Restoring a saved 24-bit control word would stop execution.
+	 */
+#if !defined(FFXI_WII) || !defined(FFXI_FRCW)
 	/* Direct3D 8 without D3DCREATE_FPU_PRESERVE (0x2) sets the calling
 	 * thread's x87 to 24-bit precision, as FFXI's math then runs on the
 	 * PC. At 53 bits a value in st(0) can compare greater than its own
@@ -3379,6 +3444,7 @@ static void IDirect3D8_CreateDevice(Guest *g)
 	 */
 	if (!(d->behavior & 0x2u))
 		g->fcw &= ~0x300u;
+#endif
 	d->device_type = ARG(2);
 	d->d3d = ARG(0);
 	if (!d->pp[0] || !d->pp[1]) {
@@ -4102,6 +4168,10 @@ static void IDirect3DDevice8_Present(Guest *g)
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zp_present();
 	cq_present();
+#endif
+#if defined(FFXI_WII)
+	if (slow_on())
+		slow_frame();
 #endif
 	if (g_present_hook)
 		g_present_hook();
@@ -4870,6 +4940,24 @@ static void made_at(Guest *g, uint32_t p)
 }
 
 #endif
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * Whether the shadow's maker is up the stack. The translated code leaves out
+ * return addresses nobody reads, so old ones lie among those that count and
+ * guest_site may stop at one. The maker's is kept (stack_returns, wii.json),
+ * 0x54 up.
+ */
+static int shadow_calls(uint32_t esp)
+{
+	const uint32_t site = shadow_up();
+
+	for (uint32_t a = esp + 4; site && a <= esp + 0x60; a += 4)
+		if (rd32(a) - RD == site)
+			return 1;
+	return 0;
+}
+
+#endif
 /* CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture) */
 static void IDirect3DDevice8_CreateTexture(Guest *g)
 {
@@ -4885,6 +4973,9 @@ static void IDirect3DDevice8_CreateTexture(Guest *g)
 						      guest_site(g->esp)) >>
 				       32) :
 			    0;
+	if ((ARG(4) & USAGE_RENDERTARGET) && !g_test_site &&
+	    shadow_calls(g->esp))
+		g_site_up = shadow_up();
 	g_test_site = 0;
 	uint32_t p = new_texture(O_TEXTURE, ARG(1), ARG(2), ARG(3), ARG(4),
 				 ARG(5), ARG(6));
@@ -4932,8 +5023,42 @@ static void static_buffer_init(Obj *b)
 	}
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+enum { SETTLE_FRAMES = 4, SETTLE_DOUBLES = 6 };
+
+/*
+ * The effects' meshes are in buffers declared dynamic, but written once. Left
+ * alone for a few frames such a buffer is as a static one, until it is written
+ * again. The game uses them again for other effects, so each time it must be
+ * left alone for longer, but never for ever.
+ */
+static void settle_buffer(Obj *b)
+{
+	if (b->gbuf || !b->size ||
+	    g_presents - b->write_frame < SETTLE_FRAMES << b->unsettled)
+		return;
+	b->gbuf = gfx_buf_create(b->size);
+	b->gbuf_dirty = 1;
+}
+
+static void unsettle_buffer(Obj *b)
+{
+	b->write_frame = g_presents;
+	if (!b->gbuf || !(b->usage & USAGE_DYNAMIC))
+		return;
+	gfx_buf_destroy(b->gbuf);
+	b->gbuf = NULL;
+	if (b->unsettled < SETTLE_DOUBLES)
+		b->unsettled++;
+}
+#endif
+
 static GfxBuf *static_buffer(Obj *b)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (b->usage & USAGE_DYNAMIC)
+		settle_buffer(b);
+#endif
 	if (!b->gbuf || !b->mem)
 		return NULL;
 	if (b->gbuf_dirty) {
@@ -7252,11 +7377,21 @@ static int button_body(uint32_t prim, uint32_t count, uint32_t data,
 static void (*g_dp_trace)(uint32_t prim, uint32_t start, uint32_t count,
 			  int site); /* d3d8_set_dp_trace */
 static uint32_t g_dp_trace_range[2];
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+static int town_draw(uint32_t prim, uint32_t start, uint32_t count);
+static void town_draw_end(void);
+#endif
 static void IDirect3DDevice8_DrawPrimitive(Guest *g)
 {
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_OTHER, 0, 0, 0, 0);
 	dis_before_draw();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (!g_dp_trace && town_draw(ARG(1), ARG(2), ARG(3))) {
+		water_flush();
+		RET(D3D_OK, 4);
+	}
+#endif
 	g_cap_esp = g->esp;
 	world_draw_begin(g);
 	if (g_dp_trace) {
@@ -7272,6 +7407,9 @@ static void IDirect3DDevice8_DrawPrimitive(Guest *g)
 	else
 		draw(ARG(1), ARG(3), ARG(2), 0, 0, 0, 0),
 			water_flush(); /* a held ripple layer over this one */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	town_draw_end();
+#endif
 	g_draw_zone = 0;
 	RET(D3D_OK, 4);
 }
@@ -8378,6 +8516,12 @@ static void IDirect3DDevice8_SetPixelShaderConstant(Guest *g)
 /* D3D's v * M with row-major matrices: r = a * b */
 static void mat_mul(float *r, const float *a, const float *b)
 {
+#if defined(FFXI_WII) && !defined(XI_WII_FP_EXACT)
+	if (g_paired_matrix) {
+		wii_mat_mul(r, a, b);
+		return;
+	}
+#endif
 	float t[16];
 	for (int y = 0; y < 4; ++y)
 		for (int x = 0; x < 4; ++x)
@@ -8387,6 +8531,29 @@ static void mat_mul(float *r, const float *a, const float *b)
 				       a[y * 4 + 3] * b[12 + x];
 	memcpy(r, t, sizeof t);
 }
+
+#if defined(FFXI_WII) && !defined(XI_WII_FP_EXACT)
+/* A different contraction order can move a vertex at a clip plane. */
+static int paired_matrix_matches(void)
+{
+	float a[16], b[16], ref[16], out[16];
+	uint32_t seed = 17;
+
+	for (int i = 0; i < 64; ++i) {
+		for (int j = 0; j < 16; ++j) {
+			seed = seed * 1664525u + 1013904223u;
+			a[j] = (int32_t)seed * 0x1p-29f;
+			seed = seed * 1664525u + 1013904223u;
+			b[j] = (int32_t)seed * 0x1p-29f;
+		}
+		mat_mul(ref, a, b);
+		wii_mat_mul(out, a, b);
+		if (memcmp(out, ref, sizeof(ref)))
+			return 0;
+	}
+	return 1;
+}
+#endif
 
 /* the normal matrix: the inverse transpose of m's upper 3x3 (D3D lights in camera space) */
 static void normal_matrix(float *r, const float *m)
@@ -8634,8 +8801,13 @@ static void water_lift(GfxDraw *d, const State *s)
 static int g_chars_scope;
 void d3d8_chars_scope(int enter)
 {
+	/* a zone gate's input written; the characters' gates do not read it */
+	const int held = g_ch_seg == g_zseg;
+
 	if (!(g_zseg_mut & 4u))
-		zseg_forget(); /* (a gate's input written) */
+		zseg_forget();
+	if (held)
+		g_ch_seg = g_zseg;
 	g_chars_scope += enter ? 1 : (g_chars_scope > 0 ? -1 : 0);
 }
 
@@ -10008,7 +10180,7 @@ static void scene_finish(const char *why)
  * A whole zone can arrive in one batch. Count its meshes separately so
  * characters fading in on a scratch target cannot win by draw count.
  */
-static void scene_tally(GfxTex *c, uint32_t zone_items)
+static void scene_tally(GfxTex *c, uint32_t draws, uint32_t zone_items)
 {
 	int i;
 
@@ -10020,7 +10192,7 @@ static void scene_tally(GfxTex *c, uint32_t zone_items)
 		g_scene.tally[i].n = 0;
 		g_scene.tally[i].zone = 0;
 	}
-	g_scene.tally[i].n++;
+	g_scene.tally[i].n += draws;
 	g_scene.tally[i].zone += zone_items;
 }
 
@@ -10087,7 +10259,7 @@ static void scene_note(GfxDraw *d)
 	    (uint64_t)rt->width * rt->height * 2 <
 		    (uint64_t)g_dev.pp[0] * g_dev.pp[1])
 		return;
-	scene_tally(c, 0);
+	scene_tally(c, 1, 0);
 	/* 3D into other targets - the game draws characters into one partway through the world, then
      * goes on with the world - is not the world's scene: it neither ends nor starts one */
 	if (g_scene.world && c != g_scene.world)
@@ -10205,11 +10377,8 @@ static int scene_hoist(GfxDraw *d, int apply)
  * draw after the scene's end (3D again after the effects ran) taken too, its
  * effects scene_note's for it (the caster 0, the tally, the late counts:
  * integers, nothing else read or moved); the zone's hoist passes 0, as before.
- * why: where 0 is returned, the reason (SH_*). times: the applies that will
- * follow this check (the characters' hit: one for each game draw the group
- * stands for; else 1): where the first of them counts the scene's first draw,
- * the rest see the scene moving, so scene_note's ends (sampled, effects) are
- * asked of them here too
+ * On refusal, why gets the SH_* reason. A group of times draws can
+ * start a scene. Check the remaining draws against the moving scene.
  */
 #define SH_NO(r) (why ? (*why = (unsigned int)(r)) : 0u, 0)
 /*
@@ -10306,23 +10475,30 @@ static int scene_hoist_x(GfxDraw *d, int apply, const GfxLight *lights,
 	if (!apply)
 		return 1;
 	d->caster = 0;
-	scene_tally(c, 0);
+	scene_tally(c, times, 0);
 	if (other)
 		return 1;
 	if (after) {
-		if (!(g_cq_mut & 256u)) /* (the tests' CQM_LATE_OUT) */
-			g_scene.st_late++, g_scene.tr_late++;
+		if (!(g_cq_mut & 256u)) { /* CQM_LATE_OUT in tests */
+			g_scene.st_late += times;
+			g_scene.tr_late += times;
+		}
 		return 1;
 	}
-	g_scene.draws++;
 	d->caster = d->depth.zwrite &&
 		    (!d->pipe.blend ||
 		     (d->fs.alpha_func && d->fs.alpha_func != 8)) &&
 		    (d->vs.prog || d->fs.fog || d->vs.fog_vertex) &&
 		    !g_scene.world_done;
-	if (d->vs.nlights && d->depth.zwrite) {
-		const float *v = s->xf[2];
+	if (!d->vs.nlights || !d->depth.zwrite) {
+		g_scene.draws += times;
+		return 1;
+	}
+	const float *v = s->xf[2];
 
+	/* Vote in draw order. Two lights can compete for the same slot. */
+	for (uint32_t j = 0; j < times; ++j) {
+		g_scene.draws++;
 		for (int k = 0; k < d->vs.nlights; ++k) {
 			if (d->vs.light_type[k] != 3)
 				continue;
@@ -10472,6 +10648,10 @@ static void edge_note_draw(const GfxDraw *d)
 		t->edge0 = 0;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+#include "d3d8_fxkeep.h"
+#endif
+
 /*
  * A draw: from `start` (non-indexed), through guest indices, or from ...UP
  * memory. An interface quad may join the pending FFXI_UI_BATCH batch (ub_join)
@@ -10530,8 +10710,15 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 	} else {
 		UI_FLUSH(D3D8_UB_DRAW);
 		PB_FLUSH();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		if (indices || up_data || !kept_draw(prim, count, start))
+			draw_packet(prim, count, start, indices, index_size,
+				    up_data, up_stride, n);
+		g_kept_own = 0;
+#else
 		draw_packet(prim, count, start, indices, index_size, up_data,
 			    up_stride, n);
+#endif
 	}
 	if (gfx_profiling)
 		gfx_prof_front(gfx_now_ns() - t0);
@@ -11025,9 +11212,9 @@ static void probe_draw_log(uint32_t prim, uint32_t n)
 	}
 }
 
-static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
-			uint32_t indices, uint32_t index_size, uint32_t up_data,
-			uint32_t up_stride, uint32_t n)
+static void draw_packet_now(uint32_t prim, uint32_t count, uint32_t start,
+			    uint32_t indices, uint32_t index_size,
+			    uint32_t up_data, uint32_t up_stride, uint32_t n)
 {
 	if (d3d8_probe_draws > 0 && !d3dw_on_worker())
 		--d3d8_probe_draws, probe_draw_log(prim, count);
@@ -11051,6 +11238,11 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	if (gpu_sites())
 		d->site = draw_site();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	d->effect = g_effect_draw;
+	d->kept = g_effect_draw ? g_kept_key : 0;
+	d->kept_own = g_kept_own;
+#endif
 	if (g_drawkinds)
 		d->kind = drawkind_of_stack(g_cap_esp);
 #endif
@@ -11337,7 +11529,65 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		cap_dump_target(g_cap_n - 1);
 }
 
+static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
+			uint32_t indices, uint32_t index_size, uint32_t up_data,
+			uint32_t up_stride, uint32_t n)
+{
+#if defined(FFXI_WII)
+	if (slow_on()) {
+		const uint64_t site = draw_site(), t0 = rt_monotonic_ns();
+
+		draw_packet_now(prim, count, start, indices, index_size,
+				up_data, up_stride, n);
+		slow_note(site, n, rt_monotonic_ns() - t0);
+		return;
+	}
+#endif
+	draw_packet_now(prim, count, start, indices, index_size, up_data,
+			up_stride, n);
+}
+
 #include "d3d8_wii_host.inc"
+
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * A piece of the town the game draws itself, not through DrawBGModel: the doors
+ * and moving parts (f_101824d0) and the models the effects lay over the town
+ * (f_10181e90). They are drawn from the town's buffers, so the town's records
+ * serve them. FFXI_GX_TOWNDRAWS=0: the general path. 0: not drawn.
+ */
+static int town_draw(uint32_t prim, uint32_t start, uint32_t count)
+{
+	static int on = -1;
+	const uint32_t vb = g_dev.cur.stream[0];
+	struct ZpModel *m;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_GX_TOWNDRAWS");
+
+		on = !e || !*e || atoi(e) > 0;
+	}
+	if (!on || start || !vb || g_dev.cur.vs != 0x152u ||
+	    g_dev.cur.stride[0] != 36 || !d3d8_zone4_ways_on())
+		return 0;
+	/* the records are found by the map's models: here each buffer is one */
+	m = d3d8_zone4_model_find(vb, 1, 1);
+	if (!m)
+		m = d3d8_zone4_model_make(vb, 1, 1, 1, 0);
+	if (!m)
+		return 0;
+	return d3d8_host_zone4_way(prim, count, m, 0);
+}
+
+/* the general path's draw after a miss has made the record by now */
+static void town_draw_end(void)
+{
+	if (g_z4h.dry_now)
+		z4h_dry_finish();
+	g_z4h.pend_valid = 0;
+	g_z4h.pre.valid = 0;
+}
+#endif
 /* --- resources: IDirect3DResource8, textures, buffers, surfaces ------------------------------------------ */
 static void Resource_GetDevice(Guest *g)
 {
@@ -11760,8 +12010,42 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 	wr32(locked + 4, bits);
 }
 
+#ifdef XI_WII_GAME_TEST
+/*
+ * FFXI_UPLOAD_HASH=1: a line for each picture and shape the game writes, once
+ * for the same bytes. The game's memory is little-endian in every build, so a
+ * line only one of host64_native and host64_ppc has is a byte order mistake
+ * (tests/wii/upload_hash_diff.py).
+ */
+static void upload_note(char kind, uint32_t a, uint32_t b, uint32_t c,
+			uint32_t mem, uint32_t size)
+{
+	static uint32_t seen[1 << 16];
+	static int on = -1;
+	const uint8_t *p = GUEST_PTR(mem);
+	uint32_t h = 2166136261u, i;
+
+	if (on < 0)
+		on = getenv("FFXI_UPLOAD_HASH") != NULL;
+	if (!on || !mem || !size)
+		return;
+	for (i = 0; i < size; i++)
+		h = (h ^ p[i]) * 16777619u;
+	h |= !h;
+	for (i = h & 0xffffu; seen[i] && seen[i] != h; i = (i + 1) & 0xffffu)
+		;
+	if (seen[i])
+		return;
+	seen[i] = h;
+	rt_log("[upload] %c %u %u %08x %u %08x\n", kind, a, b, c, size, h);
+}
+#endif
+
 static void unlock_rect(Obj *s)
 {
+#ifdef XI_WII_GAME_TEST
+	upload_note('T', s->width, s->height, s->format, s->mem, s->size);
+#endif
 	UI_FLUSH(D3D8_UB_LOCK);
 	PB_FLUSH();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -11944,6 +12228,10 @@ static void Buffer_Lock(Guest *g)
 	Obj *b = obj(ARG(0));
 	if (!b || ARG(1) > b->size)
 		RET(D3DERR_INVALIDCALL, 5);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (!(ARG(4) & LOCK_READONLY))
+		unsettle_buffer(b);
+#endif
 	g_ws.buf_locks++;
 	if (b->drawn == g_ws.frame)
 		g_ws.buf_locks_drawn++;
@@ -11983,8 +12271,11 @@ static void Buffer_Lock(Guest *g)
 		RET(D3D_OK, 5);
 	}
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	if (g_zgx_market && b->kind == O_VB && b->vb_locks != UINT8_MAX)
+	if (g_zgx_market && b->kind == O_VB && b->vb_locks != UINT8_MAX) {
+		if (!b->vb_locks)
+			++g_locked_vbs;
 		++b->vb_locks;
+	}
 #endif
 	if (!(ARG(4) & LOCK_READONLY)) {
 		b->gbuf_dirty = 1, b->serial = ++g_buf_serial;
@@ -12012,6 +12303,11 @@ static void buf_data(const WBufData *w)
 static void Buffer_Unlock(Guest *g)
 {
 	Obj *b = obj(ARG(0));
+#ifdef XI_WII_GAME_TEST
+	if (b && !(b->usage & USAGE_DYNAMIC))
+		upload_note(b->kind == O_VB ? 'V' : 'I', b->size, b->fvf, 0,
+			    b->mem, b->size);
+#endif
 	if (b && b->lk_depth)
 		b->lk_depth--;
 	if (b && g_w.threaded && !b->lk_depth && b->lk_write && b->lk_n &&
@@ -12028,8 +12324,10 @@ static void Buffer_Unlock(Guest *g)
 	}
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* drop any zone list an ordinary draw built during the lock */
-	if (b && b->vb_locks && b->vb_locks != UINT8_MAX && !--b->vb_locks)
+	if (b && b->vb_locks && b->vb_locks != UINT8_MAX && !--b->vb_locks) {
+		--g_locked_vbs;
 		buffer_changed(ARG(0), 0);
+	}
 #endif
 	RET(b ? D3D_OK : D3DERR_INVALIDCALL, 1);
 }
@@ -13197,6 +13495,12 @@ static uint32_t make_vtbl(const char *iface, const char *const *names)
 
 void d3d8_init(void)
 {
+#if defined(FFXI_WII) && !defined(XI_WII_FP_EXACT)
+	g_paired_matrix = 0;
+	g_paired_matrix = paired_matrix_matches();
+	rt_log("[d3d8] 4x4 products use %s\n",
+	       g_paired_matrix ? "paired singles" : "scalar arithmetic");
+#endif
 	thunk_register(D3D8);
 	/* FFXI_D3D_WORKER=1: every d3d8 call the worker doesn't run waits for it first */
 	const char *w = getenv("FFXI_D3D_WORKER");
@@ -13367,7 +13671,7 @@ void d3d8_world_scene(const float view[16], const float proj[16],
 		    (uint64_t)g_dev.pp[0] * g_dev.pp[1] ||
 	    proj[11] == 0.0f)
 		return;
-	scene_tally(c, zone_items);
+	scene_tally(c, 1, zone_items);
 	if (g_scene.world && c != g_scene.world)
 		return;
 	if (c != g_scene.rt) {
