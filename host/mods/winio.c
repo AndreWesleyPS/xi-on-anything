@@ -725,9 +725,9 @@ int winio_read(const struct winio_win **out)
 	return n;
 }
 
+#if defined(WINDOWS)
 static void input(const struct winio_win *w, int event, int row)
 {
-#if defined(WINDOWS)
 	uint32_t args[2] = { (uint32_t)event, (uint32_t)row }, h;
 
 	if (!slot_of(w->win, 0) || rd32(w->win + WIN_STATE) == STATE_CLOSING)
@@ -735,12 +735,8 @@ static void input(const struct winio_win *w, int event, int row)
 	h = rd32(w->win + WIN_HANDLER);
 	if (h)
 		guest_thiscall(rd32(rd32(h) + VT_INPUT), h, 2, args);
-#else
-	(void)w;
-	(void)event;
-	(void)row;
-#endif
 }
+#endif
 
 void winio_pick(const struct winio_win *w, int row)
 {
@@ -767,8 +763,11 @@ void winio_pick(const struct winio_win *w, int row)
 		guest_thiscall(FFXI_MODERN_WINDOW_CURSOR, w->win, 2, args);
 		input(w, EV_HOVER, row);
 	}
-#endif
 	input(w, EV_CONFIRM, row);
+#else
+	(void)w;
+	(void)row;
+#endif
 }
 
 /*
