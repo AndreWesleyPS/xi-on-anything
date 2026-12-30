@@ -2,6 +2,8 @@
  * built-in one): recording buttons, a trigger, a hat and the sticks makes it a gamepad that reads
  * them, and the mapping is saved and comes back at the next start.
  *   clang -I host -I runtime/portable $(pkg-config --cflags sdl3) tests/host/padmap_test.c host/padmap.c \
+ *     runtime/portable/savefile.c runtime/portable/plat_posix.c \
+ *     -I runtime -I generated \
  *     $(pkg-config --libs sdl3) -o build/padmap_test && build/padmap_test */
 #include <stdio.h>
 #include <stdlib.h>

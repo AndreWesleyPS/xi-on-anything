@@ -1,6 +1,7 @@
 /* USER32 and WINMM on SDL3 (user32.c). */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 void user32_init(void);
@@ -34,6 +35,26 @@ int user32_focused(void);
  * the system pointer hides over the game while it has the focus.
  */
 void user32_hide_cursor(int on);
+/*
+ * Set by the host when another program shows the game (host/wall). While on()
+ * says so, no window is shown, the pointer and the keys are the other
+ * program's, and pump() pushes its events before SDL's queue is read. All of
+ * it runs on the window's thread. window is an SDL_Window.
+ */
+struct user32_remote {
+	int (*on)(void);
+	void (*pump)(void *window);
+	/* The pointer in the window's units. Returns SDL's button mask. */
+	uint32_t (*mouse)(void *window, float *x, float *y);
+	const bool *(*keys)(int *n); /* by SDL scancode */
+	void (*cursor)(int shown); /* the system pointer */
+	void (*warp)(void *window, float x, float y);
+};
+extern const struct user32_remote *user32_remote;
+/* SDL_GetMouseState and the two like it, or the remote's. */
+uint32_t user32_mouse(float *x, float *y);
+void user32_global_mouse(float *x, float *y);
+const bool *user32_keys(int *n);
 /* The SDL_Window behind a guest HWND (for the graphics layer), or NULL. */
 void *user32_sdl_window(uint32_t hwnd);
 /* A window's client size (unchanged if hwnd is not ours); the desktop's mode. */

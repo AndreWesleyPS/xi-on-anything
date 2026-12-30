@@ -215,6 +215,8 @@ PORTABLE = ['runtime\\runtime.c', 'runtime\\portable\\plat_win.c', 'runtime\\por
             'runtime\\portable\\winapi\\k32_misc.c', 'runtime\\portable\\gamecore\\gamecore_presence.c',
             'runtime\\portable\\geometry\\geometry_simd.c', 'runtime\\portable\\geometry\\geometry_guest.c']
 PORTABLE += ['runtime\\hookreg.c']  # the hook registry (runtime.h)
+PORTABLE += ['runtime\\portable\\savefile.c',
+             'runtime\\portable\\recfile.c']
 
 
 def msvc_env(arch='x86'):
@@ -450,8 +452,11 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\svc\\overlay.c', 'host\\svc\\cmd.c', 'host\\svc\\panel.c',
              'host\\svc\\clock.c',
              'host\\svc\\draw.c', 'host\\svc\\gameui.c',
-             'host\\svc\\claims.c',
-             'host\\svc\\mods.c', 'host\\mod_list.c',
+             'host\\svc\\claims.c', 'host\\svc\\contact.c',
+             'host\\svc\\ipc.c',
+             'host\\svc\\ipc_local.c', 'host\\svc\\peers.c',
+             'host\\svc\\peers_game.c',
+             'host\\svc\\mods.c', 'host\\svc\\undo.c', 'host\\mod_list.c',
              'generated\\mods\\mods_table.c'] + mods.sources('\\')
 HOST_SOURCES = HOST_BASE + GFX_SOURCES
 # mbedtls: the LandSandBoat sign-in's TLS when SChannel has no TLS 1.3
@@ -789,8 +794,12 @@ def gfxtest(env):
     """The back end alone (gfx_test), then the D3D8 front end on it through its COM thunks (d3d8_test)."""
     sdl_inc, sdl_lib = sdl3()
     rt_shaders(env)
-    objs = compile_stale(env, GFX_SOURCES + ['tests\\gfx\\gfx_test.c'], 'build\\gfxtest', sdl_inc, CFLAGS64)
-    run(['link', '/nologo', '/OUT:build\\gfx_test.exe', '/MACHINE:X64', sdl_lib] + GFX_LIBS + objs, env)
+    sources = GFX_SOURCES + ['runtime\\portable\\recfile.c',
+                             'runtime\\portable\\plat_win.c',
+                             'tests\\gfx\\gfx_test.c']
+    objs = compile_stale(env, sources, 'build\\gfxtest', sdl_inc, CFLAGS64)
+    run(['link', '/nologo', '/OUT:build\\gfx_test.exe', '/MACHINE:X64',
+         sdl_lib, 'synchronization.lib'] + GFX_LIBS + objs, env)
     shutil.copy(os.path.join(SDL3, 'lib', 'x64', 'SDL3.dll'), os.path.join(ROOT, 'build'))
     run(['build\\gfx_test.exe'], env)
     objs = compile_stale(env, PORTABLE + GFX_SOURCES + ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\input.c',

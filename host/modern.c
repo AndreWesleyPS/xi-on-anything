@@ -66,14 +66,13 @@
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
 #include "addons/host.h"
-#include "mods/mods.h"
-#include "svc/config.h"
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
 #include "pad_buttons.h"
 #include "padmap.h"
 #include "plat.h"
+#include "savefile.h"
 #include "../runtime/portable/winapi/thunk.h"
 #include "../runtime/portable/winapi/user32.h"
 #include "vfs.h"
@@ -247,6 +246,7 @@ enum {
 
 static ModernSetup g_setup;
 static char g_data_dir[1024], g_game[1024];
+static struct savefile g_cfg_file; /* modern.cfg */
 static float g_ui_aspect;
 static unsigned g_hide;
 static float g_addon_px =
@@ -292,9 +292,17 @@ enum {
 };
 #define ADDON_HELP                                                    \
 	"ON loads it now and each time the game starts. OFF unloads " \
-	"it. Mods change at the next start."
-#define ADDON_ROW \
-	{ "", "@addon", TOGGLE, 2, { "ON", "OFF" }, { 1, 0 }, 0, 0, ADDON_HELP }
+	"it. Settings opens a mod's own window."
+/* The row's third button, on mods with settings alone (addon_settings). */
+#define ADDON_SETTINGS 2
+#define ADDON_ROW                             \
+	{ .key = "@addon",                    \
+	  .kind = TOGGLE,                     \
+	  .nopt = 3,                          \
+	  .opt = { "ON", "OFF", "Settings" }, \
+	  .val = { 1, 0, -1 },                \
+	  .help = ADDON_HELP,                 \
+	  .label = "" }
 static const Row ADDON_ROWS[ADDON_VIS] = { ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
@@ -717,11 +725,6 @@ static void quality_fill(void)
 
 static float get(const Row *r)
 {
-	if (r->key[0] == '&') {
-		const struct config_row *c = config_row(atoi(r->key + 1));
-
-		return config_get_float(c->section, c->key, c->dflt);
-	}
 	if (pmap_ctl(r->key) >= 0)
 		return (float)padmap_get(pmap_ctl(r->key));
 	if (!strncmp(r->key, "@pad", 4))
@@ -766,8 +769,6 @@ static float get(const Row *r)
 		return (float)d3d8_vector_icons();
 	if (!strcmp(r->key, "@font_textures"))
 		return (float)d3d8_font_textures();
-	if (!strncmp(r->key, "@mods", 5))
-		return (float)mods_on(atoi(r->key + 5));
 	if (!strcmp(r->key, "@addon"))
 		return g_addons && g_addon_top + (r - ADDON_ROWS) < g_addon_n ?
 			       (float)g_addons->get(g_addon_top +
@@ -792,14 +793,6 @@ static void fx_put(const char *key, float v)
 
 static void set(const Row *r, float v)
 {
-	if (r->key[0] == '&') {
-		const struct config_row *c = config_row(atoi(r->key + 1));
-
-		config_set_float(c->section, c->key, v);
-		if (c->changed)
-			c->changed(v);
-		return;
-	}
 	List *l = list_of(r->key);
 	if (pmap_ctl(r->key) >=
 	    0) /* the controller's mapping, applied and saved at once (padmap.c) */
@@ -884,11 +877,14 @@ static void set(const Row *r, float v)
 	} else if (!strcmp(r->key, "@font_textures")) {
 		d3d8_set_font_textures(v != 0.0f);
 		g_host_touched = 1;
-	} else if (!strncmp(r->key, "@mods", 5)) {
-		mods_set_on(atoi(r->key + 5), v != 0.0f);
 	} else if (!strcmp(r->key, "@addon")) {
 		int i = g_addon_top + (int)(r - ADDON_ROWS);
-		if (g_addons && i < g_addon_n)
+
+		if (!g_addons || i >= g_addon_n)
+			return;
+		if (v < 0)
+			g_addons->open_settings(i);
+		else
 			g_addons->set(i, v != 0.0f);
 	} else
 		fx_put(r->key, v);
@@ -1670,74 +1666,6 @@ static const Row GAMEPAD_ROWS[] = {
 	PAD_ROW("Right", 24, "Right in menus."),
 };
 
-/* Our own replacements for parts of the game's interface (host/mods). */
-static const Row MODS_ROWS[] = {
-	HEADER_ROW("Touch"),
-	{ "Actions & Macros",
-	  "@mods0",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Touch keys for the target's actions and your macros, in place of the command menu and macro palettes." },
-	{ "Chat",
-	  "@mods1",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch chat log with tabs, phrase replies and tell cards, in place of the game's log windows." },
-	{ "Party",
-	  "@mods2",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch party list with buffs and debuffs, in place of the game's party and alliance lists." },
-	{ "Target",
-	  "@mods3",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "A touch target card at the top of the screen, in place of the game's target window." },
-	{ "Trusts",
-	  "@mods4",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Trust sets you call with one tap, in place of the game's Trust list." },
-	{ "Equipment",
-	  "@mods5",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "Your gear and equip sets, for touch. Replaces the game's Equipment window." },
-	{ "Main menu",
-	  "@mods6",
-	  TOGGLE,
-	  2,
-	  { "Off", "On" },
-	  { 0, 1 },
-	  0,
-	  0,
-	  "The game's main menu as one touch screen, with its sub-menus as lists. Replaces the game's main menu." },
-};
-
 static const Row INTERFACE_ROWS[] = {
 	HEADER_ROW("Nameplates"),
 	{ "Shape",
@@ -1919,12 +1847,14 @@ static void save_fx(void)
 	if (slash)
 		*slash = 0, SDL_CreateDirectory(dir);
 	SDL_free(dir);
-	snprintf(tmp, sizeof tmp, "%s.new", path);
+	savefile_temp(tmp, sizeof(tmp), path);
+	PlatFile *lock = savefile_lock(path, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(path, "r");
 	FILE *out = fopen(tmp, "w");
 	if (!out) {
 		if (in)
 			fclose(in);
+		savefile_unlock(lock);
 		fprintf(stderr, "[modern] cannot write %s\n", tmp);
 		return;
 	}
@@ -1955,6 +1885,7 @@ static void save_fx(void)
 		    tmp,
 		    path)) /* SDL_RenamePath: rename() on Windows will not replace a file */
 		fprintf(stderr, "[modern] cannot replace %s\n", path);
+	savefile_unlock(lock);
 }
 
 /*
@@ -1972,7 +1903,8 @@ static void save_display(void)
 	char tmp[1200], line[512];
 	if (!g_settings_reg[0])
 		return;
-	snprintf(tmp, sizeof tmp, "%s.new", g_settings_reg);
+	savefile_temp(tmp, sizeof(tmp), g_settings_reg);
+	PlatFile *lock = savefile_lock(g_settings_reg, SAVEFILE_WAIT_MS);
 	FILE *in = fopen(
 		g_settings_reg,
 		"rb"); /* bytes as they are: its line endings are kept (crlf) */
@@ -1980,6 +1912,7 @@ static void save_display(void)
 	if (!out) {
 		if (in)
 			fclose(in);
+		savefile_unlock(lock);
 		fprintf(stderr, "[modern] cannot write %s\n", tmp);
 		return;
 	}
@@ -2016,6 +1949,35 @@ static void save_display(void)
 		fprintf(stderr,
 			"[modern] display from the next start: mode %d, %dx%d, menus %dx%d, background %d\n",
 			g_mode, g_win_w, g_win_h, g_menu_w, g_menu_h, g_bg);
+	savefile_unlock(lock);
+}
+
+/* What modern.cfg holds for the settings as they are. */
+static void write_cfg(struct savetext *t)
+{
+	savetext_add(t, "fps_divisor=%u\nfps_limit=%u\n",
+		     g_setup.fps_divisor ? *g_setup.fps_divisor : 1u,
+		     g_setup.fps_limit ? *g_setup.fps_limit : 0u);
+	savetext_add(t, "ui_aspect=%g\nhide=%u\n", (double)g_ui_aspect, g_hide);
+	if (g_own_shadows >= 0)
+		savetext_add(t, "game_shadows=%d\n", g_own_shadows);
+	savetext_add(t, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
+	savetext_add(t, "hires_glyphs=%d\n", d3d8_hires_glyphs());
+	savetext_add(t, "vector_icons=%d\n", d3d8_vector_icons());
+	savetext_add(t, "font_textures=%d\n", d3d8_font_textures());
+	savetext_add(t, "addon_scale=%g\n", (double)g_addon_px);
+	if (g_ui_scale > 0.0f)
+		savetext_add(t, "ui_scale=%g\n", (double)g_ui_scale);
+	if (g_volume[0] >= 0)
+		savetext_add(t, "effects_volume=%d\n", g_volume[0]);
+	if (g_volume[1] >= 0)
+		savetext_add(t, "music_volume=%d\n", g_volume[1]);
+	if (g_setup.nameplate_fix && g_setup.nameplate_sx &&
+	    g_setup.nameplate_sy)
+		savetext_add(t, "nameplates=%d\nnameplate_scale=%gx%g\n",
+			     *g_setup.nameplate_fix,
+			     (double)*g_setup.nameplate_sx,
+			     (double)*g_setup.nameplate_sy);
 }
 
 static void save(void)
@@ -2025,38 +1987,10 @@ static void save(void)
 		save_fx(), g_nfx_keys = 0;
 	g_fx_touched = 0;
 	if (g_host_touched && g_data_dir[0]) {
-		char path[1100];
-		join(g_data_dir, "modern.cfg", path, sizeof path);
-		FILE *f = fopen(path, "w");
-		if (f) {
-			fprintf(f,
-				"fps_divisor=%u\nfps_limit=%u\nui_aspect=%g\nhide=%u\n",
-				g_setup.fps_divisor ? *g_setup.fps_divisor : 1u,
-				g_setup.fps_limit ? *g_setup.fps_limit : 0u,
-				(double)g_ui_aspect, g_hide);
-			if (g_own_shadows >= 0)
-				fprintf(f, "game_shadows=%d\n", g_own_shadows);
-			fprintf(f, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
-			fprintf(f, "hires_glyphs=%d\n", d3d8_hires_glyphs());
-			fprintf(f, "vector_icons=%d\n", d3d8_vector_icons());
-			fprintf(f, "font_textures=%d\n", d3d8_font_textures());
-			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
-			if (g_ui_scale > 0.0f)
-				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
-			if (g_volume[0] >= 0)
-				fprintf(f, "effects_volume=%d\n", g_volume[0]);
-			if (g_volume[1] >= 0)
-				fprintf(f, "music_volume=%d\n", g_volume[1]);
-			if (g_setup.nameplate_fix && g_setup.nameplate_sx &&
-			    g_setup.nameplate_sy)
-				fprintf(f,
-					"nameplates=%d\nnameplate_scale=%gx%g\n",
-					*g_setup.nameplate_fix,
-					(double)*g_setup.nameplate_sx,
-					(double)*g_setup.nameplate_sy);
-			fclose(f);
-		} else
-			fprintf(stderr, "[modern] cannot write %s\n", path);
+		struct savetext t = { NULL, 0, 0 };
+
+		write_cfg(&t);
+		savefile_save(&g_cfg_file, &t);
 	}
 	g_host_touched = 0;
 }
@@ -2385,6 +2319,7 @@ static const char NEWTEX[] = "menu    newtex  ", GAUGE[] = "menu    gauge   ",
 enum {
 	WHITE = 0x7f7f7f7fu,
 	SHADOW = 0x7f7f7f20u, /* a button's words' drop shadow */
+	CURSOR_TINT = 0x80805020u, /* a button under the cursor, drawn here */
 	PILL_COL = 0x60607f70u, /* a button */
 	PILL_SHADOW = 0x00000070u,
 	HEADER_COL =
@@ -2713,12 +2648,6 @@ static Page PAGES[] = {
 	  0x1c0201u,
 #endif
 	  INTERFACE_ROWS, sizeof INTERFACE_ROWS / sizeof INTERFACE_ROWS[0] },
-	{ "menu    modsw   ", "Mods",
-	  "Our own touch replacements for parts of the game's interface.",
-	  0x1c0201u, MODS_ROWS, SDL_arraysize(MODS_ROWS) },
-	/* filled by mods alone (add_mod_rows): not listed while empty */
-	{ "menu    hudpagew", "HUD", "What mods draw over the game.", 0x1c0201u,
-	  NULL, 0 },
 	{ "menu    gamepadw", "Gamepad",
 	  "Which button does what: the game's gamepad settings.", 0x1c0209u,
 	  GAMEPAD_ROWS, sizeof GAMEPAD_ROWS / sizeof GAMEPAD_ROWS[0] },
@@ -2767,7 +2696,7 @@ static int g_spr_track,
  * scroll bar's track and thumb (a 4-tall piece each, repeated down its length),
  * and the panel for each row count.
  */
-static int g_spr_glyph[95], g_spr_kind[4], g_spr_new, g_spr_restart,
+static int g_spr_glyph[95], g_spr_kind[4], g_spr_new, g_spr_settings,
 	g_spr_bar_track, g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
 static uint32_t g_addon_layout[ADDON_VIS + 1], g_addon_size[ADDON_VIS + 1],
 	g_addon_str[ADDON_VIS + 1];
@@ -2859,8 +2788,16 @@ static void layout_items(Page *p)
 				p->w = p->cx + n * (w + 12) + 12;
 		}
 	}
+	if (p->rows == ADDON_ROWS) /* a row's kind and New */
+		p->w += text_width("Windower") + 8 + text_width("New") + 16;
 	p->row_item[p->nrows] = p->nitems;
 	p->h = TITLE_H + p->nrows * ROW_H + 8;
+}
+
+/* 1 if item i is an addon's Settings button, which addons_draw draws. */
+static int addon_settings(const Page *p, int i)
+{
+	return p->rows == ADDON_ROWS && p->items[i].opt == ADDON_SETTINGS;
 }
 
 /*
@@ -2923,7 +2860,7 @@ static int panel_sprite(const Page *p, int nrows)
 		}
 	}
 	for (int k = 0; k < p->row_item[nrows]; ++k)
-		if (p->items[k].opt >= 0)
+		if (p->items[k].opt >= 0 && !addon_settings(p, k))
 			pill(p->items[k].x + 2, row_top(p->items[k].row) + 2,
 			     p->items[k].w, PILL_SHADOW, M_PANEL);
 	return i;
@@ -2969,7 +2906,9 @@ static void page_sprites(Page *p)
 				underline_sprite(p->items[p->row_item[r]].w);
 	}
 	for (int i = 0; i < p->nitems; ++i)
-		if (p->items[i].opt >= 0)
+		if (addon_settings(p, i))
+			p->items[i].sprite = g_spr_blank;
+		else if (p->items[i].opt >= 0)
 			p->items[i].sprite = button_sprite(
 				p->rows[p->items[i].row].opt[p->items[i].opt],
 				p->items[i].w);
@@ -3055,8 +2994,12 @@ static int build_sheet(void)
 	}
 	g_spr_new = sprite_begin();
 	words_in(0, 0, "New", 0x7f6c207fu);
-	g_spr_restart = sprite_begin();
-	words_in(0, 0, "Restart", 0x7f6c207fu);
+	const Item *last = &ap->items[ADDON_SETTINGS];
+
+	g_spr_settings = sprite_begin();
+	pill(2, 2, last->w, PILL_SHADOW, M_PANEL);
+	pill(0, 0, last->w, PILL_COL, M_ITEM);
+	words(5, 1, "Settings", 1);
 	g_spr_bar_track = sprite_begin();
 	part(0, 0, 6, 4, 64, 8, 0, 0, 0x7f7f7f20u, M_ITEM, GAUGE);
 	g_spr_bar_thumb = sprite_begin();
@@ -3446,15 +3389,20 @@ static void open_page(int k)
 	guest_thiscall(MENU_OPEN, MGR, 3, (uint32_t[]){ name, 1, 0 });
 }
 
-static void draw_at(uint32_t list, int spr, int x, int y)
+static void draw_tinted(uint32_t list, int spr, int x, int y, uint32_t argb)
 {
 	uint32_t s = list && spr >= 0 && spr < g_nsprites ?
 			     rd32(list + 4u * (uint32_t)spr) :
 			     0;
 	if (s)
 		guest_thiscall(SPRITE_DRAW, s, 5,
-			       (uint32_t[]){ (uint32_t)x, (uint32_t)y,
-					     0x80808080u, 0, 0 });
+			       (uint32_t[]){ (uint32_t)x, (uint32_t)y, argb, 0,
+					     0 });
+}
+
+static void draw_at(uint32_t list, int spr, int x, int y)
+{
+	draw_tinted(list, spr, x, y, 0x80808080u);
 }
 
 /*
@@ -3480,6 +3428,20 @@ static int draw_text(uint32_t list, const char *s, int x, int y, int w)
 		at += gl ? gl->w - 1 : 4; /* as words() */
 	}
 	return at - x;
+}
+
+/* The cursor leaves a Settings button that is not there for the row's OFF. */
+static void settings_cursor(const Page *p, uint32_t window)
+{
+	int id = (int16_t)rd16(window + 0x4c), i;
+
+	if (id < 1 || id > p->nitems || !addon_settings(p, id - 1))
+		return;
+	i = g_addon_top + p->items[id - 1].row;
+	if (i < g_addon_n && g_addons->settings && g_addons->settings(i))
+		return;
+	guest_thiscall(WINDOW_CURSOR, window, 2,
+		       (uint32_t[]){ (uint32_t)id - 1, 1 });
 }
 
 /*
@@ -3517,9 +3479,12 @@ static void addons_draw(const Page *p, uint32_t window)
 		if (g_addons->is_new(i))
 			draw_at(list, g_spr_new,
 				kx + text_width("Windower") + 8, y);
-		else if (g_addons->restart && g_addons->restart(i))
-			draw_at(list, g_spr_restart,
-				kx + text_width("Windower") + 8, y);
+		if (g_addons->settings && g_addons->settings(i))
+			draw_tinted(list, g_spr_settings, ox + last->x, y - 2,
+				    (int16_t)rd16(window + 0x4c) ==
+						    p->row_item[r + 1] ?
+					    CURSOR_TINT :
+					    0x80808080u);
 	}
 	if (g_addon_n > p->nrows) {
 		char where[32];
@@ -3556,6 +3521,7 @@ static void addons_draw(const Page *p, uint32_t window)
 					x, y);
 		}
 	}
+	settings_cursor(p, window);
 	g_addon_cursor = (int16_t)rd16(window + 0x4c);
 }
 
@@ -5123,75 +5089,6 @@ static int adv_setup(uint32_t page_vt)
 	return 1;
 }
 
-/* Returns 0 when this is not the build the addresses are for. */
-/*
- * The rows mods add (svc/config.h): each page they name gets a copy of its
- * rows with theirs put in, at the end of the group of their header, or
- * under a new header at the page's end. A row's key is "&" and its index.
- * Not on Gamepad or Addons, whose rows are drawn their own way.
- */
-static Row g_page_rows[NPAGES][MAX_ROWS];
-static char g_mod_keys[32][8];
-
-static void add_mod_rows(void)
-{
-	static int done;
-
-	if (done)
-		return;
-	done = 1;
-	for (int i = 0; i < config_rows() && i < 32; ++i) {
-		const struct config_row *c = config_row(i);
-		int k = 0, at, h;
-
-		while (k < PAGE_GAMEPAD && strcmp(PAGES[k].title, c->page))
-			++k;
-		if (k == PAGE_GAMEPAD || PAGES[k].nrows + 2 > MAX_ROWS) {
-			fprintf(stderr, "[modern] no room for %s on %s\n",
-				c->label, c->page);
-			continue;
-		}
-		Page *p = &PAGES[k];
-		Row *rows = g_page_rows[k];
-
-		if (p->rows != rows) {
-			if (p->nrows)
-				memcpy(rows, p->rows,
-				       sizeof(Row) * (size_t)p->nrows);
-			p->rows = rows;
-		}
-		for (h = 0; h < p->nrows; ++h)
-			if (rows[h].kind == HEADER &&
-			    !strcmp(rows[h].label, c->group))
-				break;
-		if (h == p->nrows) {
-			rows[p->nrows++] = (Row){ .label = c->group,
-						  .key = "",
-						  .kind = HEADER,
-						  .help = "" };
-			at = p->nrows;
-		} else {
-			for (at = h + 1;
-			     at < p->nrows && rows[at].kind != HEADER; ++at)
-				;
-		}
-		memmove(&rows[at + 1], &rows[at],
-			sizeof(Row) * (size_t)(p->nrows - at));
-		p->nrows++;
-		snprintf(g_mod_keys[i], sizeof(g_mod_keys[i]), "&%d", i);
-		Row *r = &rows[at];
-		*r = (Row){ c->label, g_mod_keys[i], CHOICE, c->nopt };
-		if (c->nopt == 2 && !strcmp(c->opt[0], "ON") &&
-		    !strcmp(c->opt[1], "OFF"))
-			r->kind = TOGGLE;
-		for (int o = 0; o < c->nopt; ++o) {
-			r->opt[o] = c->opt[o];
-			r->val[o] = c->val[o];
-		}
-		r->help = c->help ? c->help : "";
-	}
-}
-
 static void list_pages(void)
 {
 	g_nadv = 0;
@@ -5218,7 +5115,6 @@ static int setup(void)
 		    rd32(CONFIG_VTBL + 4u * i) != CONFIG_KNOWN[i])
 			return 0;
 	g_npages = g_addons ? NPAGES : NPAGES - 1;
-	add_mod_rows();
 	list_pages();
 	/*
 	 * A duplicate is spare even when its menu exists, as conf1win does in
@@ -6328,6 +6224,10 @@ void modern_init(const ModernSetup *setup)
 			g_own_shadows = (int)v;
 	}
 	volume_read(path);
+	struct savetext t = { NULL, 0, 0 };
+
+	write_cfg(&t);
+	savefile_open(&g_cfg_file, path, &t);
 #ifdef FFXI_WRAP_CONFIG_SET
 	g_volume_mtime = volume_file_time(path);
 	if (FFXI_MODERN)

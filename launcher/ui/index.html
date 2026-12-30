@@ -61,6 +61,16 @@
 
     <div id="acct-panel" class="acct-panel">
       <div id="acct-list" class="acct-list"></div>
+      <!-- accounts that start together -->
+      <div id="groups" class="groups" hidden>
+        <div class="groups-head"><b>Play together</b><small id="groups-hint">Start several accounts with one button.</small><button type="button" id="group-add" class="button">New group</button></div>
+        <div id="group-list" class="group-list"></div>
+      </div>
+      <!-- several games in one window (wall.rs) -->
+      <div id="one-window" class="one-window" hidden>
+        <label title="Games you start from now on share a window. Click a game there to play it."><input type="checkbox" id="one-window-on"> Show all games in one window</label>
+        <button type="button" id="one-window-open" class="button" hidden>Open the window</button>
+      </div>
       <div id="welcome-language" hidden>Language<span class="pick"></span></div>
       <div id="acct-foot" class="acct-foot">
         <button type="button" id="acct-add" class="button" title="Add an account" aria-label="Add an account">Add an account</button>
@@ -148,6 +158,7 @@
 
   <!-- an account card's right-click menu -->
   <div id="acct-menu" class="glass acct-menu" role="menu" hidden>
+    <button data-op="close" role="menuitem" hidden>Close the game…</button>
     <button data-op="edit" role="menuitem">Edit account…</button>
     <button data-op="portrait" role="menuitem">Change portrait…</button>
     <div class="menu-rule"></div>
@@ -290,6 +301,18 @@
       </div>
     </section>
 
+    <!-- the accounts of a group, which start together -->
+    <form id="sheet-group" class="card picker-card group-card" hidden autocomplete="off">
+      <div class="card-head"><span class="card-title">Play together</span></div>
+      <label class="group-name"><span>Name</span><input id="group-name" maxlength="40" spellcheck="false"></label>
+      <div id="group-accounts" class="group-accounts"></div>
+      <div class="card-foot group-foot">
+        <button type="button" id="group-delete" class="button danger">Delete</button>
+        <button type="button" id="group-cancel" class="button">Cancel</button>
+        <button type="submit" id="group-save" class="button primary">Save</button>
+      </div>
+    </form>
+
     <!-- the selected account's portrait: on the sign-in screen -->
     <section id="sheet-portrait" class="card picker-card" hidden>
       <div class="card-head"><span class="card-title">Portrait</span><span id="portrait-acct" class="dim small"></span><button class="link done">Done</button></div>
@@ -304,16 +327,16 @@
       <span class="card-foot note">Saved per account: the picture behind this window while the account is selected.</span>
     </section>
 
-    <!-- addons: Ashita's and Windower's registries, the launcher's list of popular ones, and .zip
+    <!-- the game's own mods (mods.rs), and addons: Ashita's and Windower's registries, the launcher's list of popular ones, and .zip
          files or folders dropped on the sheet (addons.rs) -->
     <section id="sheet-addons" class="card addons-card" hidden>
       <div class="card-head"><span class="card-title">Addons</span><span id="addons-sub" class="dim small">Lua addons for the game; plugins (DLLs) don't run on it.</span><button class="link done">Done</button></div>
       <div class="addons-bar">
-        <div class="segmented addons-kinds"><button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button></div>
+        <div class="segmented addons-kinds"><button data-kind="mods">Mods</button><button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button></div>
       </div>
       <div class="addons-bar">
         <input id="addons-search" placeholder="Search addons" spellcheck="false">
-        <div class="segmented"><button data-show="installed">Installed</button><button data-show="popular">Popular</button><button data-show="all">All</button><button data-show="updates">Updates</button></div>
+        <div id="addons-show" class="segmented"><button data-show="installed">Installed</button><button data-show="popular">Popular</button><button data-show="all">All</button><button data-show="updates">Updates</button></div>
       </div>
       <div id="addon-list" class="addon-list"></div>
       <div id="addons-drop" class="addons-drop" hidden><span>Drop to install</span><span class="dim small">A .zip from GitHub or a release, or an addon's folder</span></div>

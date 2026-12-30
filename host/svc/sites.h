@@ -53,3 +53,7 @@ extern const GuestFn rt_orig_menu_text_draw;
 extern GuestFn rt_wrap_compass_draw;
 extern const GuestFn rt_orig_compass_draw;
 #endif
+#if defined(FFXI_WRAP_CONTACT_ACTOR)
+extern GuestFn rt_wrap_contact_actor;
+extern const GuestFn rt_orig_contact_actor;
+#endif

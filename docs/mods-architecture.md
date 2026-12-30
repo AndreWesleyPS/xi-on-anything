@@ -61,7 +61,9 @@ Each service is a plain C header in `host/svc/`. A mod gets them all from
 | Service | What it does |
 |---|---|
 | `life` | Setup, frame and shutdown steps, run in order |
-| `config` | Settings in `mods.cfg`, one section per mod, and Config page rows |
+| `config` | Settings in `mods.cfg`, one section per mod, and the rows of its settings window |
+| `undo` | Takes back what a mod added, when it is turned off |
+| `contact` | Characters the player walks through |
 | `events` | The event bus: commands, chat lines, packets, keys, mouse |
 | `chat` | The chat log and the chat input line |
 | `cmd` | Commands, aliases and scripts |
@@ -131,14 +133,14 @@ mods/<name>/
    table and source list. No build script is edited by hand.
 2. **Check:** a mod is built only for its platforms, and only for game builds
    that have its sites. The log gives the reason when it is not.
-3. **Setup:** each mod that is on runs `mod_<name>()` once and adds itself to
+3. **Setup:** each mod that is on runs `mod_<name>()` and adds itself to
    the services.
-4. **On or off:** Config > Addons, saved in `mods.cfg`. A change applies at
-   the next start.
+4. **On or off:** Config > Addons, saved in `mods.cfg`. A change applies
+   at once: what a mod added through the services is taken back.
 
 | Mod | What it shows about the design |
 |---|---|
-| `mapbox` | Panels, shared hooks and a Config row |
+| `mapbox` | Panels, shared hooks and a setting |
 | `itemrows` | Changing the game's own lists |
 | `autotarget` | Input from the event bus |
 | `timers` | A native port of a Windower plugin |

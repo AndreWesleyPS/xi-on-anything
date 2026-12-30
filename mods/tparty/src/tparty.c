@@ -130,32 +130,25 @@ static void set_hp(float v)
 	g_tp.hp = v != 0;
 }
 
-static const struct config_row TP_ROW = {
-	"HUD",
-	"TParty",
-	"Party TP",
-	"tparty",
-	"tp",
-	2,
-	{ "Off", "On" },
-	{ 0, 1 },
-	1,
-	"Party members' TP beside their names.",
-	set_tp
-};
-
-static const struct config_row HP_ROW = {
-	"HUD",
-	"TParty",
-	"Target HP %",
-	"tparty",
-	"hp",
-	2,
-	{ "Off", "On" },
-	{ 0, 1 },
-	1,
-	"The target's HP percent beside its health bar.",
-	set_hp
+static const struct config_row ROWS[] = {
+	{ .label = "Party TP",
+	  .section = "tparty",
+	  .key = "tp",
+	  .nopt = 2,
+	  .opt = { "Off", "On" },
+	  .val = { 0, 1 },
+	  .dflt = 1,
+	  .help = "Party members' TP beside their names.",
+	  .changed = set_tp },
+	{ .label = "Target HP %",
+	  .section = "tparty",
+	  .key = "hp",
+	  .nopt = 2,
+	  .opt = { "Off", "On" },
+	  .val = { 0, 1 },
+	  .dflt = 1,
+	  .help = "The target's HP percent beside its health bar.",
+	  .changed = set_hp },
 };
 
 int mod_tparty(void)
@@ -163,7 +156,7 @@ int mod_tparty(void)
 	set_tp(config_get_float("tparty", "tp", 1));
 	set_hp(config_get_float("tparty", "hp", 1));
 	gameui_watch("partywin");
-	config_row_add(&TP_ROW);
-	config_row_add(&HP_ROW);
+	config_row_add(&ROWS[0]);
+	config_row_add(&ROWS[1]);
 	return draw_add("tparty", DRAW_UNDER, draw);
 }

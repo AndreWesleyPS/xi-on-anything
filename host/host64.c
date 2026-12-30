@@ -19,6 +19,8 @@
  *                          overlay
  *   --data-dir <folder>    where host64 writes its own files (default:
  *                          beside it)
+ *   --addons-cfg <file>    which addons load, in place of the data
+ *                          folder's addons.cfg
  *   --server <name or a.b.c.d>
  *   --session <V>          a launcher's sign-in: 16 characters, or 32 hex
  *                          digits
@@ -172,6 +174,7 @@
 #include "../runtime/portable/winapi/dinput.h"
 #include "../runtime/portable/winapi/ws2.h"
 #include "plat.h"
+#include "savefile.h"
 #include "vfs.h"
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
@@ -183,6 +186,9 @@
 #include "mod_list.h"
 #include "svc/mods.h"
 #include "svc/xi.h"
+#ifdef XI_WALL
+#include "wall/wall_game.h"
+#endif
 #ifdef __SWITCH__
 #include "../platforms/switch/nx_bridge.h"
 #elif defined(__EMSCRIPTEN__)
@@ -259,6 +265,31 @@ static const char *feature_why(const char *id)
 	return "";
 }
 
+static void print_mod(int first, const char *section, const char *key,
+		      const char *title, const char *about, int on,
+		      const char *why)
+{
+	printf("%s\n  {\"section\": \"%s\", \"key\": \"%s\", \"title\": \"%s\",",
+	       first ? "" : ",", section, key, title);
+	printf(" \"about\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
+	       about ? about : "", on ? "true" : "false", why ? why : "");
+}
+
+/*
+ * The mods with a switch in mods.cfg, so the launcher can show it. on is what
+ * a mod is with no line there.
+ */
+static void print_mods(void)
+{
+	for (int i = 0; i < xi_nmods; ++i)
+		print_mod(!i, "mods", xi_mods[i].name, xi_mods[i].title,
+			  xi_mods[i].about, !xi_mods[i].default_off,
+			  xi_mods[i].off);
+	for (int i = 0; i < mods_count(); ++i)
+		print_mod(!i && !xi_nmods, "touch", mods_at(i)->key,
+			  mods_at(i)->name, mods_at(i)->help, 0, NULL);
+}
+
 /* host64 --features: the table as JSON, so a launcher can show what is off */
 static void print_features(void)
 {
@@ -276,6 +307,8 @@ static void print_features(void)
 	for (int i = 0; i < ngfx; ++i)
 		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\"}",
 		       i ? "," : "", gfx[i].id, gfx[i].title);
+	printf("\n], \"mods\": [");
+	print_mods();
 	printf("\n]}\n");
 }
 
@@ -2201,6 +2234,25 @@ static void web_life(void)
 #endif
 
 /*
+ * Tell the launcher once this game has loaded, so that it can start the next
+ * one: two seconds of frames in a row with no long wait between them.
+ */
+static void loaded_frame(void)
+{
+	static uint64_t steady, last;
+	uint64_t now = life_now_ns();
+
+	if (!last || now - last > 250000000ull)
+		steady = now;
+	last = now;
+	if (now - steady < 2000000000ull)
+		return;
+	puts("[recomp] loaded");
+	fflush(stdout);
+	life_remove(LIFE_FRAME, loaded_frame);
+}
+
+/*
  * The built-in frame steps (svc/life.h), in order. Mods place theirs among
  * them by order: LIFE_ORDER_NORMAL runs after the addon host's frame.
  */
@@ -2255,6 +2307,7 @@ static const struct {
 	{ LIFE_ORDER_UI, "cexi", cexi_frame },
 	{ LIFE_ORDER_UI, "shadow focus", shadow_focus },
 	{ LIFE_ORDER_UI, "addons", addons_life },
+	{ LIFE_ORDER_LATE, "loaded", loaded_frame },
 	{ LIFE_ORDER_LATE, "discord", discord_frame },
 	{ LIFE_ORDER_LATE, "watermark", watermark_life },
 #if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
@@ -2428,11 +2481,19 @@ static int stand_in(const char *data_dir, const char *argv0, const char *name,
 		snprintf(host, sizeof host, "%.*s%s", (int)(dir_end - argv0),
 			 argv0, name);
 	}
-	PlatFile *f =
-		plat_file_open(host, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
-	int ok = f && plat_file_write(f, bytes, n) == n;
-	if (f)
+	/* Another game may be reading the file, so a good one is kept. */
+	size_t had = 0;
+	unsigned char *old = plat_read_file(host, &had);
+	int ok = old && had == n && !memcmp(old, bytes, n);
+	PlatFile *f = ok ? NULL :
+			   plat_file_open(host, PLAT_WRITE | PLAT_CREATE |
+							PLAT_TRUNCATE);
+
+	free(old);
+	if (f) {
+		ok = plat_file_write(f, bytes, n) == n;
 		plat_file_close(f);
+	}
 	if (!ok) {
 		fprintf(stderr, "cannot write %s\n", host);
 		return 0;
@@ -2632,6 +2693,10 @@ static char *user_fallback(const char *host_game, const char *data_dir)
 		for (char *c = out; *c; ++c)
 			if (*c == '/')
 				*c = '\\';
+
+	/* A second game waits for the first one's copy. */
+	PlatFile *lock = savefile_lock(out, 10000);
+
 	if (!plat_stat(out, &st)) {
 		copy_tree(user, out, 0);
 		const char *local = getenv("LOCALAPPDATA");
@@ -2649,6 +2714,7 @@ static char *user_fallback(const char *host_game, const char *data_dir)
 		rt_log("[recomp] USER: %s can't be written, so it is %s\n",
 		       user, out);
 	}
+	savefile_unlock(lock);
 	return out;
 }
 #endif
@@ -2657,6 +2723,9 @@ int main(int argc, char **argv)
 {
 #ifdef FFXI_WII
 	xi_levers_boot();
+#endif
+#ifdef XI_WALL
+	wall_game_init();
 #endif
 	for (int i = 1; i < argc; ++i)
 		if (!strcmp(argv[i], "--features")) {
@@ -2776,6 +2845,8 @@ int main(int argc, char **argv)
 			finals[nfinals++] = argv[i + 1];
 		else if (!strcmp(argv[i], "--data-dir"))
 			data_dir = argv[i + 1];
+		else if (!strcmp(argv[i], "--addons-cfg"))
+			addons_set_cfg(argv[i + 1]);
 		else if (!strcmp(argv[i], "--addon-harness"))
 			addon_harness = argv[i + 1];
 

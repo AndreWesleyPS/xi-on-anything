@@ -21,6 +21,7 @@ mod installer;
 mod ios_game;
 mod installs;
 mod lsb;
+mod mods;
 mod gameupdate;
 mod gamever;
 mod phone;
@@ -29,6 +30,7 @@ mod selfupdate;
 mod serverfiles;
 #[cfg(any(target_os = "linux", test))]
 mod steamart;
+mod wall;
 
 use config::LauncherConfig;
 use game::{LaunchRequest, Paths, Running};
@@ -417,6 +419,7 @@ struct LoggedIn {
 #[tauri::command]
 async fn login(
     app: AppHandle,
+    running: State<'_, Arc<Running>>,
     passwords: State<'_, Passwords>,
     account_id: String,
     password: String,
@@ -427,7 +430,8 @@ async fn login(
     let account = find_account(&cfg, &account_id)?;
     let (password, second_password, saved) = credentials(&passwords, &account, password, second_password)?;
     let req = LaunchRequest { account, password, second_password, otp };
-    let message = tauri::async_runtime::spawn_blocking(move || game::login(&app, &cfg, &req))
+    let running = running.inner().clone();
+    let message = tauri::async_runtime::spawn_blocking(move || game::login(&app, &running, &cfg, &req))
         .await
         .map_err(|e| e.to_string())??;
     Ok(LoggedIn { saved, message })
@@ -542,6 +546,7 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
 /// { id, progress }. Returns { game, dats, version }.
 #[tauri::command]
 async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    no_games(&app)?;
     let dest = installs::dir_of(&id)?;
     #[cfg(target_os = "android")]
     android_game::install_started("Installing HorizonXI", "Starting");
@@ -611,6 +616,7 @@ async fn server_job<T: Send + 'static>(
     title: &'static str,
     job: impl FnOnce(&mut dyn FnMut(installer::Progress)) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    no_games(&app)?;
     #[cfg(target_os = "android")]
     android_game::install_started(title, "Starting");
     #[cfg(target_os = "ios")]
@@ -837,6 +843,7 @@ struct GameInstalled {
 /// update-progress.
 #[tauri::command]
 async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstalled, String> {
+    no_games(&app)?;
     // Android: the install goes on with the app in the background (InstallService), its progress in
     // a notification, now and then rather than every report
     #[cfg(target_os = "android")]
@@ -927,7 +934,13 @@ async fn game_update(app: AppHandle, running: State<'_, Arc<Running>>, account_i
     }
     let cfg = config::load(&config_dir(&app)?);
     let account = find_account(&cfg, &account_id)?;
-    tauri::async_runtime::spawn_blocking(move || gameupdate::update(&cfg, &account)).await.map_err(|e| e.to_string())?
+    let running = running.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _preparing = running.prepare();
+        gameupdate::update(&cfg, &account)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A call from the window to the account provider (docs/provider.md). The provider's own window
@@ -998,6 +1011,30 @@ fn addons_remove(app: AppHandle, kind: String, name: String) -> Result<(), Strin
 #[tauri::command]
 fn addons_enable(app: AppHandle, account: Option<String>, name: String, on: bool) -> Result<(), String> {
     addons::enable(&config_dir(&app)?, account.as_deref(), &name, on)
+}
+
+/// The mods built into the account's game, or None when its client does not list them (mods.rs).
+#[tauri::command]
+async fn mods_list(app: AppHandle, account_id: String) -> Result<Option<Vec<mods::Mod>>, String> {
+    let data = config_dir(&app)?;
+    let cfg = config::load(&data);
+    let account = find_account(&cfg, &account_id)?;
+    let own = paths(&app, &cfg)?.host;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = game::ensure_client(&cfg, &account)?.unwrap_or(own);
+        Ok(mods::list(&host, &data))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn mods_enable(app: AppHandle, running: State<Arc<Running>>, switches: Vec<mods::Switch>) -> Result<(), String> {
+    // a running game writes its own copy of mods.cfg over this
+    if game::is_running(&running) {
+        return Err("Quit FINAL FANTASY XI before changing its mods.".into());
+    }
+    mods::enable(&config_dir(&app)?, &switches)
 }
 
 /// Shows an installed addon's folder, or its settings folder, in the file manager. The folder is
@@ -1082,8 +1119,40 @@ fn list_dirs(path: String) -> Result<deck::Listing, String> {
 }
 
 #[tauri::command]
-fn stop(running: State<Arc<Running>>) {
-    game::stop(&running);
+fn stop(running: State<Arc<Running>>, account_id: String) {
+    game::stop(&running, &account_id);
+}
+
+/// Whether an account's games can show in one window (wall.rs).
+#[tauri::command]
+async fn wall_supported(app: AppHandle, account_id: String) -> Result<bool, String> {
+    let cfg = config::load(&config_dir(&app)?);
+    let account = find_account(&cfg, &account_id)?;
+    let paths = paths(&app, &cfg)?;
+    tauri::async_runtime::spawn_blocking(move || game::can_share_window(&cfg, &paths, &account)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn wall_state(running: State<Arc<Running>>) -> wall::State {
+    wall::state(&running)
+}
+
+/// Opens the shared window again for the games that are running.
+#[tauri::command]
+fn wall_open(app: AppHandle, running: State<Arc<Running>>) -> Result<(), String> {
+    wall::reopen(&app, &running)
+}
+
+/// A game started again from the shared window did not start: its tile offers Restart again.
+#[tauri::command]
+fn wall_failed(running: State<Arc<Running>>, account_id: String) {
+    running.wall.failed(&account_id);
+}
+
+/// Brings the launcher forward, for a password, a code or an error.
+#[tauri::command]
+fn show_launcher(app: AppHandle) {
+    game::show_window(&app, true);
 }
 
 /// What a build for an iPhone or iPad needs, and the devices this Mac knows (phone.rs).
@@ -1327,9 +1396,47 @@ fn phone_open_link(url: String) -> Result<(), String> {
     phone::open_link(&url)
 }
 
+/// The accounts in the game, for a window that was reloaded.
 #[tauri::command]
-fn is_running(running: State<Arc<Running>>) -> bool {
-    game::is_running(&running)
+fn playing(running: State<Arc<Running>>) -> Vec<String> {
+    game::playing(&running)
+}
+
+/// Whether files in the installs may change: not while a game may be playing from them.
+fn no_games(app: &AppHandle) -> Result<(), String> {
+    if game::is_running(&app.state::<Arc<Running>>()) {
+        return Err("Quit FINAL FANTASY XI before installing game files.".into());
+    }
+    Ok(())
+}
+
+/// True while the launcher must stay open, after saying why: it holds the session of a provider's
+/// account in the game, and answers that game's requests (docs/provider.md, play.line).
+#[cfg(desktop)]
+fn keep_open(app: &AppHandle) -> bool {
+    use tauri_plugin_dialog::DialogExt;
+    let held = app.state::<Arc<Running>>().provider_account().is_some();
+    if held {
+        app.dialog()
+            .message("The launcher keeps your game signed in. Quit the game first.")
+            .title("FINAL FANTASY XI is running")
+            .show(|_| {});
+    }
+    held
+}
+
+/// macOS: the usual menu bar, with a Quit that asks keep_open (the system's own ends the app).
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(own)) = menu.items()?.first() {
+        if let Some(last) = own.items()?.len().checked_sub(1) {
+            own.remove_at(last)?;
+        }
+        own.append(&MenuItem::with_id(app, "quit", "Quit XI on Anything", true, Some("CmdOrCtrl+Q"))?)?;
+    }
+    Ok(menu)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1346,7 +1453,14 @@ pub fn run() {
     if deck::platform().deck && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu).on_menu_event(|app, event| {
+        if event.id() == "quit" && !keep_open(app) {
+            app.exit(0);
+        }
+    });
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1392,7 +1506,12 @@ pub fn run() {
             list_art,
             portrait_groups,
             stop,
-            is_running,
+            playing,
+            wall_supported,
+            wall_state,
+            wall_open,
+            wall_failed,
+            show_launcher,
             provider_call,
             provider_manifest,
             addons_catalog,
@@ -1401,6 +1520,8 @@ pub fn run() {
             addons_remove,
             addons_enable,
             addons_open_folder,
+            mods_list,
+            mods_enable,
             launcher_update,
             update_launcher,
             platform_info,
@@ -1481,6 +1602,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting the launcher")
         .run(|app, event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::CloseRequested { api, .. }, .. } = &event {
+                if keep_open(app) {
+                    api.prevent_close();
+                }
+            }
             // quitting lets the provider sign out first (a session Login kept open)
             if let tauri::RunEvent::Exit = event {
                 let _ = provider::call("signout_all", serde_json::json!({ "wait_ms": 5000 }));
