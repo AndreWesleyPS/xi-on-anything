@@ -42,7 +42,6 @@
  *    Messages: tells, PlayOnline messages, linkshell messages, blocked.
  *  - Recent lists the last rows, equip sets and tells, newest first. A
  *    tell opens Messages at that person's tells.
- *  - Game menu opens the game's own menu.
  *
  * Its key in mods.cfg stays "hub", so the saved on or off carries over.
  * In Monstrosity the sheet stands in for its menu: Equipment is the
@@ -89,6 +88,7 @@
 #include "remodelpage.hpp"
 #include "regionpage.hpp"
 #include "../svc/res.h"
+#include "lineedit.h"
 #include "social.hpp"
 #include "statpage.hpp"
 #include "synthpage.hpp"
@@ -206,6 +206,12 @@ const Entry STATUS_ROWS[] = {
 	  "View alter ego points and change celestite for each alter ego type.",
 	  13 },
 };
+
+/* cmd_do_action's Trade, as in actions.cpp */
+enum { CMD_TRADE = 19 };
+
+/* shut_game_menus: the most Escapes, and the frames between two */
+enum { SHUT_TRIES = 8, SHUT_EVERY = 20 };
 
 enum { MAGIC_TRUST = 8, ABILITY_RANGED = 4 };
 
@@ -385,8 +391,10 @@ enum Kind {
 	K_BACK, /* outside the sheet */
 	K_SHEET,
 	K_KEY,
+	K_TYPE, /* the typing bar, and its two keys */
+	K_TYPE_CANCEL,
+	K_TYPE_DONE,
 	K_CLOSE,
-	K_GAME_MENU,
 	K_TIME,
 	K_TILE,
 	K_RECENT,
@@ -425,6 +433,9 @@ struct St {
 	int nrecent = 0;
 	/* the held pointer; list: it went to the list */
 	int held = -1;
+	/* shut_game_menus: tries left, and to open the sheet after */
+	int shut = 0, shut_wait = 0;
+	bool shut_open = false;
 	bool list = false;
 	Spot press = {};
 	/* this frame's layout */
@@ -965,6 +976,13 @@ bool open_synth(void)
 /* Map: the game's area map, with mappage.cpp's keys over it. */
 bool open_map(void)
 {
+	if (map_shown() && mods_window_primer()) {
+		open_sheet();
+		S.level = LEVEL_MAP;
+		S.parent = -1;
+		map_open();
+		return true;
+	}
 	if (S.mog_list) {
 		mods_recent_add(MOD_RECENT_TILE, T_MAP, tile_name(T_MAP));
 		if (!S.open)
@@ -1185,14 +1203,6 @@ bool act_row(int sub, int i)
 	return act_ready();
 }
 
-/* A Config row that is the game's or the host's page. */
-void run_config_game(int page)
-{
-	close_sheet();
-	if (!mods_sub_menu_row(MOD_SUB_CONFIG, CONFIG_ROWS[page].row))
-		mods_game_main_menu();
-}
-
 /* Search and Friend List: our screens, in the sheet. */
 bool run_social(int screen, int parent)
 {
@@ -1224,11 +1234,17 @@ void open_trusts(void)
 		mods_game_trust_list();
 }
 
-/* The game's own menu stands in for a row this build cannot run. */
+/* The game's own menu, for a row this build cannot run. */
+void game_menu(void)
+{
+	if (!mods_sub_menu_driven(MOD_SUB_STATUS))
+		mods_game_main_menu();
+}
+
 void main_row(int page, int row)
 {
 	if (!mods_main_menu_row(page, row))
-		mods_game_main_menu();
+		game_menu();
 }
 
 /* Mods that replace a window open it; otherwise the game's own row. */
@@ -1250,8 +1266,9 @@ void run_tile(int t)
 		open_trusts();
 		break;
 	case T_TRADE:
-		/* its row uses the menu's own window: only the menu runs it */
-		mods_game_main_menu();
+		/* the command menu's Trade: the target, or a pick of one */
+		if (!mods_cmd_action(CMD_TRADE))
+			mods_game_main_menu();
 		break;
 	case T_MAP: {
 		int own;
@@ -1268,7 +1285,7 @@ void run_tile(int t)
 		if (TILES[t].sub >= 0) {
 			/* the game's sub-menu, when its rows cannot be run */
 			if (!mods_sub_menu_row(TILES[t].sub, 0))
-				mods_game_main_menu();
+				game_menu();
 		} else {
 			main_row(TILES[t].page, TILES[t].row);
 		}
@@ -1305,7 +1322,7 @@ void run_row(int sub, int i)
 	if (sub == MOD_SUB_MAGIC && e->row == MAGIC_TRUST && S.trust_mod)
 		open_trusts();
 	else if (!mods_sub_menu_row(sub, e->row))
-		mods_game_main_menu();
+		game_menu();
 }
 
 void run_recent(const RecentNow *r)
@@ -1442,9 +1459,6 @@ void draw_grid(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	key(dl, K_CLOSE, 0, ImVec2(x - P(80), a.y), ImVec2(x, a.y + P(KEY)),
 	    "Close");
 	x -= P(80) + gap;
-	key(dl, K_GAME_MENU, 0, ImVec2(x - P(110), a.y),
-	    ImVec2(x, a.y + P(KEY)), "Game menu");
-	x -= P(110) + gap;
 	/* Current Time: the 24th row, which only prints to the log */
 	key(dl, K_TIME, 0, ImVec2(x - P(70), a.y), ImVec2(x, a.y + P(KEY)),
 	    "Time");
@@ -1524,6 +1538,44 @@ void draw_stat(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		helps[i] = STATUS_ROWS[i].help;
 	}
 	stat_draw(dl, a, b, S.pt, names, helps, n);
+}
+
+/*
+ * What is typed in a page's field, over the top of the sheet: a phone's
+ * keyboard covers the field itself.
+ */
+void draw_typing(ImDrawList *dl, float w)
+{
+	SDL_Window *win = SDL_GetKeyboardFocus();
+	float kw = P(84), y = P(6), pad = P(10), x, right, tw;
+	ImVec2 fa, fb;
+	char text[512], line[520];
+
+	if (!le_active() || !win || !SDL_ScreenKeyboardShown(win))
+		return;
+	dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, P(KEY) + 2 * y),
+			  IM_COL32(12, 12, 12, 255));
+	spot(K_TYPE, 0, ImVec2(0, 0), ImVec2(w, P(KEY) + 2 * y));
+	key(dl, K_TYPE_CANCEL, 0, ImVec2(pad, y), ImVec2(pad + kw, y + P(KEY)),
+	    "Cancel");
+	key(dl, K_TYPE_DONE, 0, ImVec2(w - pad - kw, y),
+	    ImVec2(w - pad, y + P(KEY)), "Done", true);
+	fa = ImVec2(2 * pad + kw, y);
+	fb = ImVec2(w - 2 * pad - kw, y + P(KEY));
+	dl->AddRectFilled(fa, fb, TILE_BG);
+	dl->AddRect(fa, fb, MOD_KEY_MAIN, 0, 0, P(1));
+	text[0] = 0;
+	if (le_text()[0])
+		res_utf8(le_text(), (size_t)-1, text, sizeof(text), 0);
+	snprintf(line, sizeof(line), "%s|", text);
+	/* a long line keeps its end, where the letters go, in view */
+	tw = mod_font(0)->CalcTextSizeA(P(16), FLT_MAX, 0, line).x;
+	right = fb.x - pad;
+	x = SDL_min(fa.x + pad, right - tw);
+	dl->PushClipRect(fa, fb, true);
+	dl->AddText(mod_font(0), P(16),
+		    ImVec2(x, y + (P(KEY) - text_h(16)) / 2), MOD_TEXT, line);
+	dl->PopClipRect();
 }
 
 void draw_sheet(ImDrawList *dl, float w, float h)
@@ -1636,6 +1688,8 @@ void draw(float w, float h)
 			badge(dl, kx - P(4), ky - P(4), S.tells);
 		hits[n++] = mod_rect{ kx, ky, P(KEY), P(KEY) };
 	}
+	if (S.open)
+		draw_typing(dl, w);
 	mods_set_hits(&MOD_HUB, hits, n);
 }
 
@@ -1664,20 +1718,25 @@ const char *tell_entry_name(const char *t)
 void tap(const Spot *s)
 {
 	switch (s->kind) {
+	case K_TYPE_CANCEL:
+		le_cancel();
+		break;
+	case K_TYPE_DONE:
+		le_accept();
+		break;
 	case K_KEY:
 		/* through the game's checks; the wrap asks for the sheet */
 		if (S.open)
 			close_sheet();
-		else if (!mods_main_menu_key() && mods_main_menu_ok())
+		else if (mods_menu_focused() && mods_main_menu_ok()) {
+			S.shut = SHUT_TRIES;
+			S.shut_open = true;
+		} else if (!mods_main_menu_key() && mods_main_menu_ok())
 			open_sheet();
 		break;
 	case K_BACK:
 	case K_CLOSE:
 		close_sheet();
-		break;
-	case K_GAME_MENU:
-		close_sheet();
-		mods_game_main_menu();
 		break;
 	case K_TIME:
 		if (open_time())
@@ -1947,10 +2006,6 @@ void items_tap(int t)
 		close_sheet();
 		run_tile(T_EQUIP);
 		break;
-	case ITEMS_GAME:
-		close_sheet();
-		main_row(TILES[T_ITEMS].page, TILES[T_ITEMS].row);
-		break;
 	default:
 		break;
 	}
@@ -1970,10 +2025,6 @@ void act_tap(int t)
 	case ACT_TRUSTS:
 		close_sheet();
 		open_trusts();
-		break;
-	case ACT_GAME:
-		close_sheet();
-		run_row(sub, i);
 		break;
 	default:
 		break;
@@ -2362,8 +2413,6 @@ void pointer(int id, int phase, float x, float y)
 			go_back();
 		else if (t == CONFIG_CLOSE)
 			close_sheet();
-		else if (t == CONFIG_GAME)
-			run_config_game(config_page());
 		return;
 	}
 	if (S.list) {
@@ -2392,6 +2441,9 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int on)
 {
+	/* what the controller left open would stay, unseen, with the keys */
+	S.shut = on ? SHUT_TRIES : 0;
+	S.shut_open = false;
 	if (!on) {
 		leave_screen();
 		S.open = false;
@@ -2400,6 +2452,25 @@ void on(int on)
 		S.list = false;
 		menu_list_reset(&S.menu);
 	}
+}
+
+/*
+ * Escapes out of the game's own menus: hidden under this one, they would
+ * still take the keys.
+ */
+void shut_game_menus(void)
+{
+	if (!S.shut || ++S.shut_wait < SHUT_EVERY)
+		return;
+	S.shut_wait = 0;
+	if (--S.shut && mods_menu_focused() && mods_main_menu_ok()) {
+		mods_press_key(SDL_SCANCODE_ESCAPE);
+		return;
+	}
+	S.shut = 0;
+	if (S.shut_open && !S.open && mods_main_menu_ok())
+		open_sheet();
+	S.shut_open = false;
 }
 
 void frame(void)
@@ -2411,6 +2482,7 @@ void frame(void)
 	sendio_frame();
 	aucbid_frame();
 	winlog_frame();
+	shut_game_menus();
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)
@@ -2517,7 +2589,8 @@ void frame(void)
 		 !game_region())
 		open_region_screen();
 	/* the area map /map or a macro opened: the map screen */
-	else if (!S.open && map_ready() && map_shown() && !game_map())
+	else if (!S.open && map_shown() && !game_map() &&
+		 (map_ready() || mods_window_primer()))
 		open_map();
 	/* and the auction house's */
 	auction_up = auctionpage_ready() && auctionpage_active();
@@ -2579,8 +2652,12 @@ void frame(void)
 		go_back();
 	if (S.open && S.level == LEVEL_JOURNAL)
 		journal_frame();
-	if (S.open && S.level == LEVEL_MAP && map_frame() != MAP_STAY)
-		go_back();
+	if (S.open && S.level == LEVEL_MAP && map_frame() != MAP_STAY) {
+		if (map_picture())
+			close_sheet();
+		else
+			go_back();
+	}
 	if (S.open && S.level == LEVEL_SYNTH)
 		synth_frame();
 	if (S.open && S.level == LEVEL_BAZAAR)
@@ -2591,9 +2668,14 @@ void frame(void)
 		job_frame();
 	if (S.open && S.level == LEVEL_POST)
 		post_frame();
-	if (S.open && S.level == LEVEL_HELP &&
-	    helpdesk_frame() == HELPDESK_BACK)
-		go_back();
+	if (S.open && S.level == LEVEL_HELP) {
+		int t = helpdesk_frame();
+
+		if (t == HELPDESK_BACK)
+			go_back();
+		else if (t == HELPDESK_CLOSE)
+			close_sheet();
+	}
 	if (S.open && S.level == LEVEL_REMODEL)
 		remodel_frame();
 	if (S.open && S.level == LEVEL_TIME)

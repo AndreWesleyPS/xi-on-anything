@@ -593,6 +593,7 @@ i18n.add("ja", {
   "Search mods": "MODを検索",
   "Built into the game.": "ゲームに組み込まれています。",
   "Touch controls and menus": "タッチ操作とメニュー",
+  "This account's game doesn't list its mods.": "このアカウントのゲームにはMODの一覧がありません。",
   "No mod matches.": "一致するMODはありません。",
   "This account's game doesn't list its mods. Update the launcher, or check the game folder.": "このアカウントのゲームのMOD一覧を取得できません。ランチャーを更新するか、ゲームフォルダを確認してください。",
   "Add an account to see its game's mods.": "アカウントを追加すると、ゲームのMODが表示されます。",

@@ -254,6 +254,16 @@ static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide, g_char_hide,
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
 {
+	/*
+	 * What the game leaves open under a row's window (SUB_MENUS), the
+	 * bars at the top that name and explain its menus, and an item's
+	 * description.
+	 */
+	static const char *const menus[] = {
+		"statcom2", "mgcmenu",	"abimenu",  "missionm",
+		"mcrmenu",  "commenu",	"configwi", "myroom",
+		"titlewin", "helpwind", "iteminfo",
+	};
 	static const struct {
 		int block;
 		char name[9];
@@ -271,6 +281,12 @@ static int hidden_window(const char *name)
 	for (unsigned int i = 0; i < WIN_RESULTS; ++i)
 		if (mods_blocks(wins[i].block) && !strcmp(name, wins[i].name))
 			return (int)i;
+	if (mods_blocks(MOD_BLOCK_MAIN_MENU) &&
+	    mods_sub_menu_driven(MOD_SUB_STATUS))
+		for (unsigned int i = 0; i < sizeof(menus) / sizeof(*menus);
+		     ++i)
+			if (!strcmp(name, menus[i]))
+				return WIN_RESULTS;
 	/*
 	 * The prompt mod asks the window's question in its own card. The
 	 * window is only hidden: it still takes the answer.
@@ -299,9 +315,11 @@ static int hidden_window(const char *name)
 			  !strcmp(name, "link5") || !strcmp(name, "titlewin") ||
 			  !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
-	/* the trade (0x10153370 opens all three) */
-	if (g_trade_hide && (!strcmp(name, "trade") || !strcmp(name, "gift") ||
-			     !strcmp(name, "money")))
+	/* the trade (0x10153370 opens all three) and an offer to an NPC */
+	if (g_trade_hide &&
+	    (!strcmp(name, "trade") || !strcmp(name, "gift") ||
+	     !strcmp(name, "money") || !strcmp(name, "handover") ||
+	     !strcmp(name, "inventor")))
 		return WIN_RESULTS;
 	/*
 	 * A shop's windows (0x102123b0 and 0x10211d60 open them), and the
@@ -526,6 +544,17 @@ int mods_game_trust_list(void)
 }
 
 /* --- the main menu ------------------------------------------------------- */
+
+int mods_menu_focused(void)
+{
+#if defined(FFXI_MODS_MENU_MGR)
+	enum { MENU_FOCUS = 0x54 }; /* the window that takes the keys */
+
+	return rd32(FFXI_MODS_MENU_MGR + MENU_FOCUS) != 0;
+#else
+	return 0;
+#endif
+}
 
 int mods_main_menu_key(void)
 {
@@ -789,15 +818,26 @@ int mods_sub_menu_row(int menu, int row)
 }
 
 /* The menu's open slot closes it again in these (2026-12-03 0x10141580). */
+int mods_event_busy(void)
+{
+#if defined(FFXI_MODS_EVENT_BUSY)
+	uint32_t zero = 0;
+
+	return guest_call(FFXI_MODS_EVENT_BUSY, 1, &zero) & 0xff;
+#else
+	return 0;
+#endif
+}
+
 int mods_main_menu_ok(void)
 {
 #if defined(FFXI_MODS_EVENT_BUSY)
 	enum { ENT_STATUS_NOW = 0x170 }; /* entity_t */
-	uint32_t zero = 0, st;
+	uint32_t st;
 	int32_t pi = xi_game_player_index();
 	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0;
 
-	if (guest_call(FFXI_MODS_EVENT_BUSY, 1, &zero) & 0xff)
+	if (mods_event_busy())
 		return 0;
 	st = e ? xi_game_rd32(e + ENT_STATUS_NOW) : 0;
 	return st != 2 && st != 3; /* dead */
@@ -2582,9 +2622,9 @@ int mods_party_window(int which)
 		guest_call(FFXI_MODS_REQUEST_VIEW, 0, NULL);
 		return 1;
 #endif
-#if defined(FFXI_MODS_LEVEL_SYNC)
+#if defined(FFXI_MODS_LEVEL_SYNC_OPEN)
 	case MOD_PW_LEVEL_SYNC:
-		guest_call(FFXI_MODS_LEVEL_SYNC, 0, NULL);
+		guest_call(FFXI_MODS_LEVEL_SYNC_OPEN, 0, NULL);
 		return 1;
 #endif
 	default:
@@ -2664,9 +2704,83 @@ enum {
 	ZI_MINE = 0x194c0,
 };
 
+#if defined(FFXI_MODS_HANDOVER) && defined(FFXI_MODS_HANDOVER_OK) && \
+	defined(FFXI_MODS_HANDOVER_CLOSE)
+#define HANDOVER 1
+#endif
+
+/*
+ * The window of an offer to an NPC (2026-12-03 0x1013ae10 on). Slot 0 is
+ * gil and 1-8 the items, 4 bytes each: the id, the place in the inventory
+ * and the count. Its own put (0x1013b320) only writes these.
+ */
+enum {
+	HO_WINDOW = 0x8, /* 0 while it is closed */
+	HO_SLOTS = 0x14,
+	HO_GIL = 0x3c,
+	HO_TARGET = 0x44, /* the NPC's entity index */
+	ENTITY_NAME = 0x7c,
+};
+
+/* The NPC offer's handler while its window is open, else 0. */
+static uint32_t handover(void)
+{
+#if defined(HANDOVER)
+	uint32_t h = rd32(FFXI_MODS_HANDOVER);
+
+	return h && rd32(h + HO_WINDOW) ? h : 0;
+#else
+	return 0;
+#endif
+}
+
+static void handover_read(uint32_t h, struct mod_trade *out)
+{
+	uint32_t e = xi_game_entity(rd32(h + HO_TARGET) & 0xffff);
+
+	out->npc = 1;
+	out->state = out->partner_state = 3;
+	for (uint32_t i = 0; e && i < 24; ++i) {
+		out->partner[i] = (char)rd8(e + ENTITY_NAME + i);
+		if (!out->partner[i])
+			break;
+	}
+	out->mine[0].count = rd32(h + HO_GIL);
+	for (uint32_t k = 1; k < 9; ++k) {
+		uint32_t s = h + HO_SLOTS + k * 4;
+
+		out->mine[k].id = rd16(s);
+		out->mine[k].index = rd8(s + 2);
+		out->mine[k].count = rd8(s + 3);
+	}
+}
+
+static int handover_put(uint32_t h, int index, uint32_t count, int slot)
+{
+	uint32_t s = h + HO_SLOTS + (uint32_t)slot * 4, item;
+
+	if (slot < 0 || slot > 8)
+		return 0;
+	if (!slot) {
+		wr32(h + HO_GIL, count);
+		return 1;
+	}
+	item = count ? xi_game_container_item(0, (uint32_t)index) : 0;
+	wr16(s, item ? rd16(item) : 0);
+	wr8(s + 2, item ? (uint8_t)index : 0);
+	wr8(s + 3, item ? (uint8_t)count : 0);
+	return 1;
+}
+
 int mods_trade(struct mod_trade *out)
 {
+	uint32_t h = handover();
+
 	memset(out, 0, sizeof(*out));
+	if (h) {
+		handover_read(h, out);
+		return 1;
+	}
 #if defined(TRADE)
 	uint32_t m = rd32(FFXI_MODS_TRADE_MGR);
 	uint32_t zi = rd32(FFXI_MODS_ZONE_INFO);
@@ -2701,6 +2815,10 @@ int mods_trade(struct mod_trade *out)
  */
 int mods_trade_put(int index, uint32_t count, int slot)
 {
+	uint32_t h = handover();
+
+	if (h)
+		return handover_put(h, index, count, slot);
 #if defined(TRADE)
 	uint32_t m = rd32(FFXI_MODS_TRADE_MGR), r;
 
@@ -2723,6 +2841,16 @@ int mods_trade_put(int index, uint32_t count, int slot)
 
 int mods_trade_ok(void)
 {
+#if defined(HANDOVER)
+	uint32_t h = handover();
+
+	if (h) {
+		if (!(guest_thiscall(FFXI_MODS_HANDOVER_OK, h, 0, NULL) & 0xff))
+			return 0;
+		guest_thiscall(FFXI_MODS_HANDOVER_CLOSE, h, 0, NULL);
+		return 1;
+	}
+#endif
 #if defined(TRADE)
 	uint32_t m = rd32(FFXI_MODS_TRADE_MGR);
 
@@ -2736,6 +2864,14 @@ int mods_trade_ok(void)
 
 int mods_trade_cancel(void)
 {
+#if defined(HANDOVER)
+	uint32_t h = handover();
+
+	if (h) {
+		guest_thiscall(FFXI_MODS_HANDOVER_CLOSE, h, 0, NULL);
+		return 1;
+	}
+#endif
 #if defined(TRADE)
 	uint32_t m = rd32(FFXI_MODS_TRADE_MGR), zero = 0;
 

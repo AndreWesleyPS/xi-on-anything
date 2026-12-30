@@ -4,7 +4,8 @@
  * Enter hands the line to parse_input, which the host routes through
  * xi_command (svc/cmd.c). That raises a "command" event before the line
  * reaches the game, so a client on the event bus can take it there.
- * Escape closes the line with no event. While a line is taken, the host
+ * Escape closes the line with no event, and so does Enter on an empty
+ * line, which counts as done. While a line is taken, the host
  * skips its aliases and commands for typed lines (xi_cmd_typed_text).
  *
  * The game's line takes a first Escape to empty itself and a second to
@@ -35,7 +36,8 @@ enum {
 };
 
 static struct {
-	int on, max, wait, done, escaped;
+	int on, max, wait, done, escaped, canceled;
+	int opened; /* the input line has been up */
 	uint32_t keys; /* the keyboard events read so far */
 	char typed[CAP], taken[CAP];
 } L;
@@ -142,8 +144,12 @@ int le_poll(char *out, size_t n)
 		return LE_IDLE;
 	if (L.done) {
 		cut(L.taken, L.max, out, n);
-		stop();
+		le_end();
 		return LE_DONE;
+	}
+	if (L.canceled) {
+		le_end();
+		return LE_CANCEL;
 	}
 	if (escape_down())
 		L.escaped = 1;
@@ -158,12 +164,17 @@ int le_poll(char *out, size_t n)
 	}
 	if (xi_chat_typing()) {
 		L.wait = CLOSE_WAIT;
+		L.opened = 1;
 		if (xi_chat_input(line, sizeof(line)) >= 0)
 			snprintf(L.typed, sizeof(L.typed), "%s", line);
 	} else if (--L.wait <= 0) {
-		/* closed with no line: Escape, or Enter on an empty line */
+		int emptied = L.opened && !L.typed[0];
+
 		stop();
-		return LE_CANCEL;
+		if (!emptied)
+			return LE_CANCEL;
+		out[0] = 0;
+		return LE_DONE;
 	}
 	cut(L.typed, L.max, out, n);
 	return LE_TYPING;
@@ -174,8 +185,10 @@ void le_end(void)
 	/*
 	 * Escape shuts the input line, as the player's would. It stays down
 	 * a frame, so the game sees it whichever way it reads the keyboard.
+	 * With text in the line it would only clear it.
 	 */
 	if (L.on && !g_escape && xi_chat_typing()) {
+		xi_chat_set_input("");
 		xi_key_inject(DIK_ESCAPE, 1);
 		g_escape = 2;
 	}
@@ -191,4 +204,35 @@ void le_frame(void)
 int le_active(void)
 {
 	return L.on;
+}
+
+const char *le_text(void)
+{
+	static char text[CAP];
+
+	cut(L.typed, L.max, text, sizeof(text));
+	return text;
+}
+
+void le_accept(void)
+{
+	if (!L.on || L.done)
+		return;
+	snprintf(L.taken, sizeof(L.taken), "%s", L.typed);
+	L.done = 1;
+}
+
+void le_cancel(void)
+{
+	L.canceled = 1;
+}
+
+int le_switch(const char *text, int max)
+{
+	if (!L.on || L.done || L.canceled || L.escaped || !xi_chat_typing())
+		return 0;
+	xi_chat_set_input(text);
+	L.max = max;
+	snprintf(L.typed, sizeof(L.typed), "%s", text);
+	return 1;
 }

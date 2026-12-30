@@ -4,8 +4,8 @@
  *
  * The items the game lets you price are on the left, with their prices.
  * Pick one, step its price with the keys, and Set Price sends it. Clear
- * sends a price of 0, which takes the item off sale. Edit Comment opens the game's own Set
- * Bazaar, since the comment needs a keyboard.
+ * sends a price of 0, which takes the item off sale. Edit Comment opens the
+ * game's comment window, which the Windows card shows.
  *
  * "Set Prices" and "Edit Comment" are pictures in the game's window, so
  * their words are written out here. "Set Price", "Clear" and the step
@@ -304,7 +304,8 @@ int bazaar_pointer(int id, int phase, float x, float y)
 	case B_SEG:
 		if (i % 10000 == 1) {
 			/* Set Bazaar, page 2 row 5 of the game's main menu */
-			mods_main_menu_row(1, 5);
+			if (mods_main_menu_row(1, 5))
+				mods_window_pick("bazaar", 2);
 			return BAZAAR_CLOSE;
 		}
 		break;

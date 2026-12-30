@@ -8,6 +8,10 @@
  * before the game runs it, so it is never said or run. Escape gives
  * LE_CANCEL.
  *
+ * A phone's keyboard covers most of a screen. While it is up, the main
+ * menu mod draws the text in a bar at the top, with Cancel and Done
+ * (hub.cpp).
+ *
  * The host's own commands and aliases are off for the typed line, so
  * "/addon ..." is taken as text too.
  *
@@ -43,6 +47,17 @@ int le_poll(char *out, size_t n);
 void le_end(void);
 void le_frame(void);
 int le_active(void);
+/* What is typed so far, as le_poll gives it. */
+const char *le_text(void);
+/* Ends the typing as Enter does: the next le_poll gives LE_DONE. */
+void le_accept(void);
+/* Ends it as Escape does: the next le_poll gives LE_CANCEL. */
+void le_cancel(void);
+/*
+ * Goes on with another text, without closing the line in between.
+ * Returns 0 if nothing is being typed.
+ */
+int le_switch(const char *text, int max);
 
 #ifdef __cplusplus
 }

@@ -16,7 +16,7 @@ desktop Metal, D3D12 and C Vulkan back ends keep their own build paths.
 - **Graphics:** no Modern FX extensions. The game's own D3D8 lighting, fog, textures and shadows
   work.
 - **Config > Advanced:** Display (Frame Rate, Interface Shape, window and resolution), Interface and
-  Gamepad. The addon host is off, so Addons shows only with `--android-addons 1`.
+  Gamepad. `--android-addons 0` turns the addon host off, and Addons with it.
 - **Input:** the touch controls below, a controller, or a keyboard.
 
 ## From the launcher
@@ -181,7 +181,7 @@ keep the scene, resolution and effects the same.
 | Argument | Behavior and limits |
 | --- | --- |
 | `--android-native-geometry 0` | On by default where the build has the verified 2025-11-12 layout: the shared NEON geometry kernels, which compute what the original's SSE path does (the translated code keeps x87 intermediates). Unsupported state falls back. 0 turns it off. |
-| `--android-addons 1` | The addon host and Config > Advanced's Addons page (`FFXI_ADDONS`). Default 0. |
+| `--android-addons 1` | The addon host and Config > Advanced's Addons page (`FFXI_ADDONS`). Default 1. |
 | `--android-readback 1` | Forces Delayed for the occlusion check (below), for the keyed visibility experiments that need it. |
 | `--android-encode-cache 0` | On by default: reuses identical command bindings and descriptors, with invalidation. 0 turns it off. |
 | `--android-pass-plan 1` | Experimental pass planner, from pass dependencies. It runs fewer passes but has not shown a useful FPS gain on its own. |

@@ -123,7 +123,6 @@ enum Kind {
 	K_SHEET,
 	K_KEY,
 	K_CLOSE,
-	K_ARRANGE,
 	K_SET,
 	K_NEW_SET,
 	K_SLOT,
@@ -908,9 +907,6 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		    "Trusts");
 	key(dl, K_CLOSE, 0, ImVec2(w - m - P(72), m),
 	    ImVec2(w - m, m + P(HEAD_H)), "Close");
-	/* the game's own list: the only place to set the trust order */
-	key(dl, K_ARRANGE, 0, ImVec2(w - m - P(72) - P(6) - P(88), m),
-	    ImVec2(w - m - P(72) - P(6), m + P(HEAD_H)), "Arrange");
 	y = m + P(HEAD_H) + P(6);
 
 	draw_sets(dl, ImVec2(sx + m, y), ImVec2(sx + m + P(SETS_W), h - m));
@@ -1002,10 +998,6 @@ void tap(const Spot *s)
 		break;
 	case K_CLOSE:
 		S.open = false;
-		break;
-	case K_ARRANGE:
-		S.open = false;
-		mods_game_trust_list();
 		break;
 	case K_SET:
 		S.sel = s->i;

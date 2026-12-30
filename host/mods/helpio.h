@@ -69,6 +69,8 @@ void helpio_mark(void);
  * (guide00), with their own cancel key, else by name.
  */
 void helpio_close_opened(void);
+/* Leaves the windows opened since helpio_mark to the player. */
+void helpio_unmark(void);
 /*
  * 0 when the window could not load its Q&A files (kb_faq.pib and the
  * rest, 0x10217960): the game refuses Q&A then, with its error sound.

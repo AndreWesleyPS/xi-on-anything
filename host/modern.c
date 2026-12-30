@@ -6232,6 +6232,185 @@ void modern_init(const ModernSetup *setup)
 #endif
 }
 
+/* Config > Advanced's pages for the touch menu (modern.h) */
+
+static const Page *shown_page(int p)
+{
+	return p >= 0 && p < g_nadv ? &PAGES[g_adv_page[p]] : NULL;
+}
+
+int modern_pages(void)
+{
+	return SDL_GetAtomicInt(&g_menus_in) ? g_nadv : 0;
+}
+
+const char *modern_page_title(int p, const char **help)
+{
+	const Page *pg = shown_page(p);
+
+	*help = pg ? pg->config_help : "";
+	return pg ? pg->title : "";
+}
+
+void modern_page_show(int p)
+{
+	const Page *pg = shown_page(p);
+
+	if (pg == &PAGES[PAGE_ADDONS] && g_addons)
+		g_addon_n = g_addons->scan();
+	if (pg == &PAGES[PAGE_GAMEPAD])
+		padmap_open();
+	lists_fill();
+}
+
+void modern_page_done(int p)
+{
+	const Page *pg = shown_page(p);
+
+	if (pg == &PAGES[PAGE_ADDONS] && g_addons)
+		g_addons->seen();
+	if (pg == &PAGES[PAGE_GAMEPAD]) {
+		padmap_listen(-1);
+		g_pad_listen = -1;
+		padmap_close();
+	}
+	save();
+}
+
+void modern_page_frame(int p)
+{
+	if (shown_page(p) == &PAGES[PAGE_GAMEPAD])
+		modern_pad_window_frame();
+}
+
+static int addon_row(int i, struct ModernRow *out)
+{
+	static const char *const OPTS[3] = { "On", "Off", "Settings" };
+
+	if (!g_addons || i >= g_addon_n)
+		return 0;
+	out->label = g_addons->name(i);
+	out->help = g_addons->kind(i);
+	out->kind = MODERN_ROW_CHOICE;
+	out->opts = OPTS;
+	out->n = g_addons->settings && g_addons->settings(i) ? 3 : 2;
+	out->value = !g_addons->get(i);
+	return 1;
+}
+
+int modern_page_row(int p, int i, struct ModernRow *out)
+{
+	const Page *pg = shown_page(p);
+	const Row *r;
+	const List *l;
+	int c;
+
+	memset(out, 0, sizeof(*out));
+	if (!pg || i < 0)
+		return 0;
+	if (pg == &PAGES[PAGE_ADDONS])
+		return addon_row(i, out);
+	if (i >= pg->nrows)
+		return 0;
+	r = &pg->rows[i];
+	out->label = r->label;
+	out->help = r->help;
+	if (r->kind == HEADER) {
+		out->kind = MODERN_ROW_HEAD;
+		return 1;
+	}
+	l = list_of(r->key);
+	if (l == &g_reset) {
+		out->kind = MODERN_ROW_BUTTON;
+	} else if (l) {
+		out->kind = MODERN_ROW_STEP;
+		c = rec_key(r);
+		if (c >= 0 && c == rec_now()) {
+			SDL_strlcpy(out->text,
+				    c >= PAD_ROW ? "Press..." : "Push...",
+				    sizeof(out->text));
+			out->help = c >= PAD_ROW ?
+					    "Press the button on the gamepad." :
+					    "Push that stick on the gamepad.";
+		} else if (l->n) {
+			SDL_strlcpy(out->text, l->text[(int)get(r)],
+				    sizeof(out->text));
+		}
+	} else if (r->kind == SLIDER) {
+		out->kind = MODERN_ROW_RANGE;
+		out->n = SLIDER_STEPS;
+		out->value = (int)lroundf(place(r) * SLIDER_STEPS);
+		snprintf(out->text, sizeof(out->text), "%.3g", (double)get(r));
+	} else {
+		out->n = options(r);
+		out->opts = r->opt;
+		out->value = option(r);
+		out->kind = MODERN_ROW_CHOICE;
+		if (r->kind == TOGGLE && !strcmp(r->opt[0], "ON")) {
+			out->kind = MODERN_ROW_SWITCH;
+			out->value = out->value == 0;
+		}
+	}
+	return 1;
+}
+
+/* Records a Gamepad row from the controller, as select on it does. */
+static void pad_row_record(const Page *pg, int i)
+{
+	if (pg == &PAGES[PAGE_GAMEPAD])
+		modern_pad_record(modern_pad_recording() == i ? -1 : i);
+}
+
+int modern_page_set(int p, int i, int v)
+{
+	const Page *pg = shown_page(p);
+	const Row *r;
+	const List *l;
+	struct ModernRow now;
+
+	if (!modern_page_row(p, i, &now))
+		return 0;
+	if (pg == &PAGES[PAGE_ADDONS]) {
+		if (v == 2 && now.n == 3) {
+			g_addons->open_settings(i);
+			return 1;
+		}
+		if (v == 0 || v == 1)
+			g_addons->set(i, v == 0);
+		return 0;
+	}
+	r = &pg->rows[i];
+	l = list_of(r->key);
+	switch (now.kind) {
+	case MODERN_ROW_SWITCH:
+		set(r, r->val[v ? 0 : 1]);
+		break;
+	case MODERN_ROW_CHOICE:
+		if (v >= 0 && v < now.n)
+			set(r, r->val[v]);
+		break;
+	case MODERN_ROW_RANGE:
+		slide(r, v);
+		break;
+	case MODERN_ROW_STEP:
+		if (!v)
+			pad_row_record(pg, i);
+		else if (l == &g_pad)
+			pad_step(atoi(r->key + 4), v);
+		else if (l->n && pmap_ctl(r->key) >= 0)
+			set(r, (float)(((int)get(r) + v + l->n) % l->n));
+		else if (l->n)
+			set(r, (float)SDL_clamp((int)get(r) + v, 0, l->n - 1));
+		break;
+	case MODERN_ROW_BUTTON:
+		set(r, 0.0f);
+		break;
+	default:
+		break;
+	}
+	return 0;
+}
+
 /*
  * /menu set and /menu dump (host/svc/cmd.c): the Config rows as a test
  * drives them, with no screen. A row's own rules run (Overall Quality,

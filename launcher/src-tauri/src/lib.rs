@@ -1019,10 +1019,18 @@ async fn mods_list(app: AppHandle, account_id: String) -> Result<Option<Vec<mods
     let data = config_dir(&app)?;
     let cfg = config::load(&data);
     let account = find_account(&cfg, &account_id)?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let own = paths(&app, &cfg)?.host;
     tauri::async_runtime::spawn_blocking(move || {
-        let host = game::ensure_client(&cfg, &account)?.unwrap_or(own);
-        Ok(mods::list(&host, &data))
+        #[cfg(target_os = "android")]
+        return Ok(mods::list_library(&android_game::library_for(&account.game_path)?, &data));
+        #[cfg(target_os = "ios")]
+        return Ok(mods::list_library(&ios_game::library_for(&account.game_path)?, &data));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let host = game::ensure_client(&cfg, &account)?.unwrap_or(own);
+            Ok(mods::list(&host, &data))
+        }
     })
     .await
     .map_err(|e| e.to_string())?

@@ -13570,10 +13570,11 @@ enum {
 	LABEL_W = 256,
 	LABEL_H = 96,
 	LABEL_COLS = 4,
-	LABEL_ROWS = 4,
+	LABEL_ROWS = 8,
 };
 static id<MTLTexture> g_labels;
-static char g_label_text[LABEL_COLS * LABEL_ROWS][8];
+static char g_label_text[LABEL_COLS * LABEL_ROWS]
+			[sizeof(((GfxTouchShape *)0)->label)];
 static int g_nlabels;
 
 static int label_cell(const char *text)
@@ -13581,8 +13582,11 @@ static int label_cell(const char *text)
 	for (int i = 0; i < g_nlabels; ++i)
 		if (!strcmp(g_label_text[i], text))
 			return i;
-	if (g_nlabels == LABEL_COLS * LABEL_ROWS || !g_labels)
+	if (!g_labels)
 		return -1;
+	/* full of labels no longer shown: start over */
+	if (g_nlabels == LABEL_COLS * LABEL_ROWS)
+		g_nlabels = 0;
 	uint8_t *px = (uint8_t *)calloc(LABEL_W * LABEL_H, 1);
 	CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
 	CGContextRef ctx =

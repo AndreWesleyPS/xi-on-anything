@@ -41,10 +41,17 @@
 #include "host.h"
 #include "mods.h"
 #include "../svc/res.h"
+#include "../touch.h"
 #include "ui.hpp"
 
 namespace
 {
+
+/* The game types in other windows, such as comments, on the same line. */
+bool chat_typing(void)
+{
+	return xi_chat_typing() && !mods_window_typing();
+}
 
 /* What a line is, by the chat_add mode the game gives it. */
 enum Chan {
@@ -526,6 +533,15 @@ int strip_codes(const char *in, char *out, size_t cap)
 	return lead;
 }
 
+/* The n-th newest line, 0 the newest. */
+const Line *line_at(int n)
+{
+	return &S.lines[((S.head - 1 - n) % NLINES + NLINES) % NLINES];
+}
+
+constexpr int EVENT_LINE = 190, NPC_LINE = 152;
+constexpr Uint64 EVENT_REPEAT_NS = SDL_NS_PER_SECOND / 4;
+
 void chat(int mode, const char *text)
 {
 	Line *l = &S.lines[S.head];
@@ -538,6 +554,13 @@ void chat(int mode, const char *text)
 
 	res_utf8(raw, (size_t)-1, l->text, sizeof(l->text), 0);
 	if (!l->text[0])
+		return;
+	/* the game adds an event's line twice, and its own log shows one */
+	const Line *last = S.count ? line_at(0) : NULL;
+	if ((mode == EVENT_LINE || mode == NPC_LINE) && last &&
+	    last->mode == mode &&
+	    SDL_GetTicksNS() - last->when < EVENT_REPEAT_NS &&
+	    !strcmp(last->text, l->text))
 		return;
 	l->chan = c;
 	l->mode = mode;
@@ -560,12 +583,6 @@ void chat(int mode, const char *text)
 			S.tell_when = l->when;
 		}
 	}
-}
-
-/* The n-th newest line, 0 the newest. */
-const Line *line_at(int n)
-{
-	return &S.lines[((S.head - 1 - n) % NLINES + NLINES) % NLINES];
 }
 
 /* The held line, by the number it came in with. */
@@ -794,7 +811,7 @@ void send_phrase(int say, const char *to, const Phrase *p)
  */
 void open_input(bool slash = false)
 {
-	if (xi_chat_typing())
+	if (chat_typing())
 		return;
 	S.slash = slash;
 	if (mods_game_hooks())
@@ -1125,13 +1142,15 @@ void draw_tell_card(ImDrawList *dl, uint64_t now, float top)
  * The peek: the newest lines in the top left, over a shade that fades out
  * to the right, so the world shows through. Returns its bottom.
  */
-float draw_peek(ImDrawList *dl, uint64_t now)
+float draw_peek(ImDrawList *dl, uint64_t now, float w)
 {
 	const ImU32 SHADE = IM_COL32(0, 0, 0, 140),
 		    CLEAR = IM_COL32(0, 0, 0, 0);
 	const char *hint = "PULL DOWN FOR THE LOG";
 	ImFont *f = mod_font(0), *bf = mod_font(1);
-	float size = P(PEEK_FONT), wrap = P(PEEK_W), x = P(MARGIN);
+	float corner = touch_corner() * w; /* its buttons cover the text */
+	float size = P(PEEK_FONT), wrap = P(PEEK_W) - corner;
+	float x = P(MARGIN) + corner;
 	float y = P(MARGIN), h = 0, alpha[PEEK_LINES];
 	char buf[PEEK_LINES][XI_LINE_MAX + 8];
 	Rich r[PEEK_LINES];
@@ -1583,7 +1602,7 @@ void draw_pick(ImDrawList *dl, ImVec2 la, ImVec2 lb)
  */
 void draw_full(ImDrawList *dl, float w, float h)
 {
-	bool typing = xi_chat_typing();
+	bool typing = chat_typing();
 	SDL_Window *win = SDL_GetKeyboardFocus();
 	bool keys = typing && win && SDL_ScreenKeyboardShown(win);
 	float lines = P(FONT) * SPACING * KEYS_LINES;
@@ -1652,10 +1671,10 @@ void draw(float w, float h)
 		mods_set_hits(&MOD_CHAT, NULL, 0);
 		return;
 	}
-	if (S.state == FULL || xi_chat_typing()) {
+	if (S.state == FULL || chat_typing()) {
 		draw_full(dl, w, h);
 	} else {
-		float bottom = draw_peek(dl, now);
+		float bottom = draw_peek(dl, now, w);
 
 		if (S.tell_when && now - S.tell_when < (uint64_t)TELL_NS)
 			draw_tell_card(dl, now, bottom);
@@ -1696,13 +1715,13 @@ void close_sheet(void)
 {
 	if (S.state == FULL)
 		set_state(PEEK);
-	if (xi_chat_typing())
+	if (chat_typing())
 		mods_press_key(SDL_SCANCODE_ESCAPE);
 }
 
 void tap(const Spot *s)
 {
-	bool typing = xi_chat_typing();
+	bool typing = chat_typing();
 
 	if (s->kind != K_PILL && s->kind != K_LIST)
 		S.list = false;
@@ -1896,7 +1915,7 @@ void follow_typed(void)
 	const char *rest, *rest2;
 	int say;
 
-	if (!xi_chat_typing())
+	if (!chat_typing())
 		return;
 	xi_chat_input(typed, sizeof(typed));
 	say = typed_say(typed, to, sizeof(to), &rest);
@@ -1930,9 +1949,9 @@ void frame(void)
 	}
 	if (S.fake)
 		fake_chat();
-	if (S.menu && (S.state != FULL || xi_chat_typing()))
+	if (S.menu && (S.state != FULL || chat_typing()))
 		close_menu();
-	if (S.list && S.state != FULL && !xi_chat_typing())
+	if (S.list && S.state != FULL && !chat_typing())
 		S.list = false;
 	if (S.pick && S.state != FULL)
 		S.pick = false;
@@ -1952,7 +1971,7 @@ void frame(void)
 		follow_typed();
 		return;
 	}
-	if (xi_chat_typing()) {
+	if (chat_typing()) {
 		say_cmd(S.say, S.tell_to, cmd, sizeof(cmd));
 		if (S.slash)
 			xi_chat_set_input("/");
