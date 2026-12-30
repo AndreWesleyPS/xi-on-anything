@@ -207,14 +207,25 @@ struct face {
 	const char *file;
 	float size; /* against the game's */
 	float rim; /* for a capital of 1 */
+	float spread; /* the most room between letters, for an em of 1 */
 };
 
-static const struct face CHAT = { "Inter-Bold.ttf", 0.88f, 0.12f };
-static const struct face TITLE = { "Arvo-BoldItalic.ttf", 0.82f, 0.12f };
-static const struct face LABEL = { "XIOALabel-BoldItalic.ttf", 0.86f, 0.12f };
-static const struct face NAME = { "XIOALabel-BoldItalic.ttf", 1, 0.12f };
-static const struct face KEY = { "XIOALabel-BoldItalic.ttf", 0.68f, 0.12f };
-static const struct face BUTTON = { "XIOAButton-SemiBoldItalic.ttf", 0.8f, 0 };
+/*
+ * The game centres a line, or puts an icon beside a name, by the width of its
+ * own letters. Those are wider than ours, so chat text and names over
+ * heads are spread out to fill the same width.
+ */
+static const struct face CHAT = { "Inter-Bold.ttf", 1, 0.12f, 0.12f };
+static const struct face TITLE = { "Arvo-BoldItalic.ttf", 0.82f, 0.12f, 0.03f };
+static const struct face LABEL = { "XIOALabel-BoldItalic.ttf", 0.86f, 0.12f,
+				   0.03f };
+static const struct face NAME = { "XIOALabel-BoldItalic.ttf", 1, 0.12f, 0.03f };
+static const struct face PLATE = { "XIOAButton-SemiBoldItalic.ttf", 1.15f,
+				   0.12f, 0.12f };
+static const struct face KEY = { "XIOALabel-BoldItalic.ttf", 0.68f, 0.12f,
+				 0.03f };
+static const struct face BUTTON = { "XIOAButton-SemiBoldItalic.ttf", 0.8f, 0,
+				    0.03f };
 
 static const struct face *face(const struct line *l, const struct run *u,
 			       float *middle)
@@ -227,7 +238,8 @@ static const struct face *face(const struct line *l, const struct run *u,
 	case SHEET_TITLE:
 		return &TITLE;
 	case SHEET_NAME:
-		return &NAME;
+		/* Windows are drawn at depth 0, names over heads are not. */
+		return l->at.z > 0 ? &PLATE : &NAME;
 	case SHEET_KEY:
 		return &KEY;
 	default:
@@ -291,7 +303,7 @@ static void set_run(const struct line *l, const struct run *u)
 	}
 	if (gaps > 0) {
 		track = (u->x1 - u->x0 - wide) / (float)gaps;
-		track = fminf(fmaxf(track, -0.06f * em), 0.03f * em);
+		track = fminf(fmaxf(track, -0.06f * em), f->spread * em);
 		wide += track * (float)gaps;
 	}
 	x = u->x0;
@@ -479,8 +491,8 @@ static int same_line(const struct line *l, const struct row *r,
 /* Whether every font is there. Without one, the game's own text stays. */
 static int fonts_ready(void)
 {
-	static const struct face *const all[] = { &CHAT, &TITLE, &LABEL,
-						  &NAME, &KEY,	 &BUTTON };
+	static const struct face *const all[] = { &CHAT,  &TITLE, &LABEL, &NAME,
+						  &PLATE, &KEY,	  &BUTTON };
 	static int ready = -1;
 
 	if (ready < 0) {

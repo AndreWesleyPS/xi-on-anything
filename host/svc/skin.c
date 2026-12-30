@@ -56,6 +56,13 @@ uint8_t *skin_svg(const char *svg, int size)
 	return vicons_rasterize(svg, size);
 }
 
+/* The launcher starts the game by a \\?\ path, which allows no '/'. */
+#ifdef _WIN32
+#define SLASH "\\"
+#else
+#define SLASH "/"
+#endif
+
 static char g_fonts_dir[1024];
 static struct font {
 	char file[64];
@@ -102,7 +109,7 @@ int skin_font(const char *file)
 			return i;
 	if (g_nfonts == (int)ARRAY_SIZE(g_fonts))
 		return -1;
-	snprintf(path, sizeof(path), "%s/%s", g_fonts_dir, file);
+	snprintf(path, sizeof(path), "%s" SLASH "%s", g_fonts_dir, file);
 	f->data = read_file(path);
 	if (!f->data) {
 		rt_log("[mods] no font %s\n", path);
