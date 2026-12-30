@@ -113,7 +113,10 @@ function showTab(name) {
   void label.offsetWidth;
   label.classList.add("swap");
   render();
-  if (name === "addons" && !addonCat) loadAddons(false);
+  if (name === "addons") {
+    loadMods(); // each time: the game may have changed them since
+    if (!addonCat) loadAddons(false);
+  }
 }
 document.querySelectorAll("#tabbar button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
@@ -520,9 +523,15 @@ function wireSheet(body) {
       e.preventDefault();
       body.querySelector(".sheet-actions .primary")?.click();
     });
-    input.addEventListener("focus", () => setTimeout(() => input.scrollIntoView({ block: "center", behavior: "smooth" }), 300));
+    input.addEventListener("focus", () => setTimeout(() => showField(input), 300));
   });
 }
+const showField = (input) => input.scrollIntoView({ block: "center", behavior: "smooth" });
+// The keyboard can take longer than that to come up, and a sheet can focus a field before it is wired.
+(window.visualViewport ?? window).addEventListener("resize", () => {
+  const input = document.activeElement;
+  if (input?.matches(".sheet input:not([type=checkbox])")) showField(input);
+});
 // it falls away, then goes (an openSheet meanwhile keeps it)
 function closeSheet() {
   const sheet = $("#sheet");
@@ -1533,8 +1542,9 @@ listen("game-files-progress", ({ payload }) => {
 // --- Addons ---------------------------------------------------------------------------------------------
 // The desktop window's (main.js renderAddons): a tab per kind, Installed / Popular / All / Updates,
 // each addon on or off, updated or removed, or installed from the registry or from a folder or .zip.
-const KIND_NAMES = { ashita: "Ashita", windower: "Windower", xi: "XI on Anything" };
-let addonKind = "ashita", addonShow = "installed", addonBusy = "", addonSaid = "", addonArmed = "";
+const KIND_NAMES = { mods: "Mods", ashita: "Ashita", windower: "Windower", xi: "XI on Anything" };
+let gameMods = null; // the mods built into the game (mods.rs); [] when it lists none
+let addonKind = "mods", addonShow = "installed", addonBusy = "", addonSaid = "", addonArmed = "";
 const ago = (secs) => {
   const s = Math.max(0, Date.now() / 1000 - secs);
   return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
@@ -1547,7 +1557,7 @@ async function loadAddons(refresh) {
   try {
     addonCat = await invoke("addons_catalog", { account: selected, refresh });
     // the first time: the kind it has addons of
-    if (!refresh && !addonCat.addons.some((x) => x.kind === addonKind && x.installed)) {
+    if (!refresh && addonKind !== "mods" && !addonCat.addons.some((x) => x.kind === addonKind && x.installed)) {
       const k = Object.keys(KIND_NAMES).find((k) => addonCat.addons.some((x) => x.kind === k && x.installed));
       if (k) addonKind = k;
       else addonShow = "all";
@@ -1575,6 +1585,77 @@ async function addonDo(command, args, busy) {
   renderAddons();
 }
 
+// The Mods tab, as the desktop window's: a switch for each mod in the game, saved in mods.cfg. The
+// game reads it as it starts.
+const MOD_GROUPS = [["mods", "Loads with the game"], ["touch", "Touch controls and menus"]];
+// The mod that switches all the touch mods.
+const touchGroup = () => (gameMods || []).find((x) => x.section === "mods" && x.key === "touch");
+const touchParts = () => (gameMods || []).filter((x) => x.section === "touch");
+
+async function loadMods() {
+  const a = account();
+  gameMods = null;
+  const got = a ? await invoke("mods_list", { accountId: a.id }).catch(() => null) : null;
+  if (account() !== a) return;
+  gameMods = got || [];
+  if (addonKind === "mods") renderAddons();
+}
+
+// What a tap changes. The touch group brings all its parts when none is picked, and goes off with
+// the last one, as in the game.
+function modChanges(x, on) {
+  const group = touchGroup();
+  const parts = touchParts();
+  if (x === group && on && !parts.some((p) => p.on)) return [[x, on], ...parts.map((p) => [p, true])];
+  if (group && x.section === "touch" && !on && !parts.some((p) => p !== x && p.on)) return [[x, on], [group, false]];
+  return [[x, on]];
+}
+
+async function setMod(x, on) {
+  const changes = modChanges(x, on);
+  addonSaid = "";
+  try {
+    await invoke("mods_enable", { switches: changes.map(([m, v]) => ({ section: m.section, key: m.key, on: v })) });
+    for (const [m, v] of changes) m.on = v;
+  } catch (err) {
+    addonSaid = String(err);
+  }
+  renderAddons();
+}
+
+function modRow(x) {
+  const held = x.section === "touch" && touchGroup() && !touchGroup().on;
+  const on = x.on && !x.why && !held;
+  const row = document.createElement("div");
+  row.className = "addon" + (on ? "" : " off");
+  row.innerHTML = `<div class="addon-top"><span class="addon-name">${esc(x.title)}</span>
+      <button class="switch ${on ? "on" : ""}" aria-label="${esc(x.title)}" ${x.why || held ? "disabled" : ""}></button></div>
+    ${x.why ? '<p class="addon-by">Not in this version of the game</p>' : ""}${x.about ? `<p class="addon-desc">${esc(x.about)}</p>` : ""}`;
+  $(".switch", row).addEventListener("click", () => setMod(x, !x.on));
+  return row;
+}
+
+function renderMods(list) {
+  const q = $("#addons-search").value.trim().toLowerCase();
+  const group = touchGroup();
+  const matches = (x) => !q || [x.title, x.key, x.about].some((s) => s.toLowerCase().includes(q));
+  list.innerHTML = "";
+  for (const [section, title] of MOD_GROUPS) {
+    let shown = (gameMods || []).filter((x) => x.section === section && x !== group);
+    // the group's own name finds all of it
+    if (section !== "touch" || !group || !q || !matches(group)) shown = shown.filter(matches);
+    if (section === "touch" && group && (shown.length || matches(group))) shown.unshift(group);
+    if (!shown.length) continue;
+    const head = document.createElement("h3");
+    head.className = "mods-head";
+    head.textContent = title;
+    list.append(head, ...shown.map(modRow));
+  }
+  if (!list.children.length)
+    list.innerHTML = `<p class="note">${!gameMods ? "Loading…" : gameMods.length ? "No mod matches." : "This account's game doesn't list its mods."}</p>`;
+  $("#addons-note").textContent = addonSaid || "Switches are for every account, from the next time the game starts.";
+}
+
 function renderAddons() {
   const list = $("#addons-list");
   const a = account();
@@ -1587,6 +1668,13 @@ function renderAddons() {
     b.classList.toggle("on", b.dataset.kind === addonKind);
     b.innerHTML = esc(KIND_NAMES[b.dataset.kind]) + (n ? ` <span class="count">${n}</span>` : "");
   });
+  const mods = addonKind === "mods";
+  $("#addon-show").hidden = $("#addons-more").hidden = mods;
+  $("#addons-search").placeholder = mods ? "Search mods" : "Search addons";
+  if (mods) {
+    $("#addons-update-all").hidden = true;
+    return renderMods(list);
+  }
   document.querySelectorAll("#addon-show [data-show]").forEach((b) => {
     const s = b.dataset.show, n = ofKind.filter(has[s]).length;
     b.classList.toggle("on", s === addonShow);

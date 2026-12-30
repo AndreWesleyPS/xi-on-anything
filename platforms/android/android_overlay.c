@@ -94,7 +94,7 @@ void gfx_set_touch_shapes(const GfxTouchShape *shapes, int n)
 	memcpy(g_last, shapes, sizeof *shapes * (size_t)n);
 	g_nlast = n;
 	float v[GFX_TOUCH_MAX * 8];
-	char labels[GFX_TOUCH_MAX * 9 + 1] = "";
+	char labels[GFX_TOUCH_MAX * (sizeof(shapes->label) + 1) + 1] = "";
 	for (int i = 0; i < n; ++i) {
 		const GfxTouchShape *s = &shapes[i];
 		float *o = &v[i * 8];

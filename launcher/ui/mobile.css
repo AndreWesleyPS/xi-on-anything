@@ -188,6 +188,7 @@ summary { color: var(--dim); font-size: 14px; padding: 8px 0; }
   padding: 10px 0 16px; background: var(--bg);
 }
 label.field { margin-top: 10px; }
+.sheet input { scroll-margin-bottom: 90px; } /* clear of the buttons */
 
 /* busy */
 #busy { position: fixed; inset: 0; z-index: 20; background: rgba(11, 15, 20, 0.92); display: grid; place-items: center; padding: 24px; }
@@ -288,6 +289,7 @@ label.field { margin-top: 10px; }
 .chip.on .count, .segmented .on .count { background: rgba(255, 255, 255, 0.18); color: #fff; }
 #addon-show { margin: 10px -18px 8px; }
 #addons-update-all { margin: 4px 0 8px; height: 42px; }
+.mods-head { margin: 16px 0 2px; font-size: 14px; color: var(--soft); }
 .addon { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .addon.off .addon-name { color: var(--dim); }
 .addon-top { display: flex; align-items: center; gap: 10px; }

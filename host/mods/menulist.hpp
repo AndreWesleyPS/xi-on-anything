@@ -30,6 +30,7 @@ enum MenuRowEnd {
 	MENU_END_SEGMENTS, /* one of segs: value. Part: the segment */
 	MENU_END_HEAD, /* a heading: tag on the right, segs over CELLS rows */
 	MENU_END_RANGE, /* - bar +: value in lo..hi. Parts: 0 less, 1 more */
+	MENU_END_STEP, /* - tag +: one of many. Parts: 0 back, 1 on */
 	MENU_END_TAG, /* tag in words; value 1 adds a chevron */
 	MENU_END_COLOR, /* a swatch of ink */
 	MENU_END_CELLS, /* nsegs cells, bit k of value lit. Part: the cell */

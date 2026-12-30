@@ -30,11 +30,14 @@
  *
  * An event's choice of options is "query" [0x10579618]. Its options are
  * a list at +0x14 (links: +0 next, +0x10 the option), how many at +0x24:
- * the text at +4. The question is at +0x38, the first option shown at
- * word +0x32, 3 shown. A confirm takes row from 1 counted from the first
- * shown. A cancel works only while byte [0x10486c20] is 1; otherwise the
- * game plays its error sound. While word [[+8]+0x56] is above 0 the
- * window still moves and takes no input.
+ * the text at +4, its length at byte +0x106. The question is at +0x38,
+ * its length at word +0x36. Both are glyph numbers, a word each: ASCII
+ * less 0x20, negative for a code, and 0x1011e0d0 gives the Shift-JIS of
+ * the rest. The first option shown is at word +0x32, 3 shown. A confirm
+ * takes row from 1 counted from the first shown. A cancel works only
+ * while byte [0x10486c20] is 1; otherwise the game plays its error
+ * sound. While word [[+8]+0x56] is above 0 the window still moves and
+ * takes no input.
  *
  * The Mog House door "mogdoor" [0x10664394] (2026-12-03 input 0x101d7c00,
  * draw 0x101d7970) has the title 9/0x45 and four rows: 9/0xb8, 9/0x46
@@ -127,7 +130,7 @@
 #endif
 
 #if defined(FFXI_MODS_MENU_IS_OPEN) && defined(FFXI_MODS_QUERY) && \
-	defined(FFXI_MODS_QUERY_CANCEL_OK)
+	defined(FFXI_MODS_QUERY_CANCEL_OK) && defined(FFXI_MODS_GLYPH_CHAR)
 #define EVENT 1
 #endif
 
@@ -165,6 +168,7 @@ enum {
 	Q_CURSOR = 0x30,
 	Q_TOP = 0x32,
 	Q_PROMPT = 0x38,
+	Q_PROMPT_LEN = 0x36,
 	Q_MOVING = 0x56,
 	LINK_ITEM = 0x10,
 	WIN_MENU = 0x8,
@@ -198,6 +202,7 @@ enum {
 	WIN_CURSOR = 0x4c,
 	OPT_TEXT = 0x4,
 	OPT_TEXT_MAX = 0x80,
+	OPT_LEN = 0x106,
 	ON_TITLE = 81,
 	ON_NOW = 0x14,
 	BAG_TITLE = 169,
@@ -544,6 +549,36 @@ static int read_evitem(struct rows *out)
 #if defined(EVENT)
 static uint32_t held_query;
 
+/* The n glyph numbers at p as game text. */
+static void glyph_text(uint32_t p, int n, char *out, size_t max)
+{
+	enum { ASCII_GLYPHS = 0x5f, LINE_BREAK = 0x07 - 0x20 };
+	static uint32_t pair;
+	size_t k = 0;
+
+	if (!pair)
+		pair = gheap_alloc(4, 1);
+	if (n > OPT_TEXT_MAX)
+		n = OPT_TEXT_MAX;
+	for (int i = 0; i < n && k + 2 < max; ++i) {
+		int16_t g = (int16_t)rd16(p + 2 * (uint32_t)i);
+		uint32_t args[2] = { (uint32_t)(uint16_t)g, pair };
+
+		if (g >= 0 && g < ASCII_GLYPHS) {
+			out[k++] = (char)(g + ' ');
+		} else if (g == LINE_BREAK) {
+			out[k++] = '\n';
+		} else if (g > 0 && pair) {
+			guest_call(FFXI_MODS_GLYPH_CHAR, 2, args);
+			out[k++] = (char)rd8(pair);
+			out[k++] = (char)rd8(pair + 1);
+		}
+	}
+	while (k && out[k - 1] == ' ')
+		--k;
+	out[k] = 0;
+}
+
 static int read_event(struct rows *out)
 {
 	uint32_t q = rd32(FFXI_MODS_QUERY), link, menu;
@@ -558,11 +593,12 @@ static int read_event(struct rows *out)
 		uint32_t opt = rd32(link + LINK_ITEM);
 
 		if (opt)
-			guest_text(opt + OPT_TEXT, out->row[out->n++].text,
-				   OPT_TEXT_MAX);
+			glyph_text(opt + OPT_TEXT, rd8(opt + OPT_LEN),
+				   out->row[out->n++].text, ROWS_TEXT);
 		link = rd32(link);
 	}
-	guest_text(q + Q_PROMPT, out->prompt, sizeof(out->prompt));
+	glyph_text(q + Q_PROMPT, (int16_t)rd16(q + Q_PROMPT_LEN), out->prompt,
+		   sizeof(out->prompt));
 	out->cursor = (int16_t)rd16(q + Q_CURSOR);
 	out->no_cancel = rd8(FFXI_MODS_QUERY_CANCEL_OK) != 1;
 	menu = rd32(q + WIN_MENU);

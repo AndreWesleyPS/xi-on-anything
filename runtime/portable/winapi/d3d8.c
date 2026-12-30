@@ -11172,8 +11172,8 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	    (!ui_clip_axis(d, 0, g_ui_clip_box[0], g_ui_clip_box[2]) ||
 	     !ui_clip_axis(d, 1, g_ui_clip_box[1], g_ui_clip_box[3])))
 		return; /* wholly outside the clip */
-	if (d->vs.rhw &&
-	    (g_dev.rt == g_dev.backbuffer || menu_target(cur_rt()))) {
+	if (d->vs.rhw && (g_ui_mute || g_dev.rt == g_dev.backbuffer ||
+			  menu_target(cur_rt()))) {
 		if (g_ui_squeezed || d3d8_hide_cursor || g_ui_mute ||
 		    d3d8_hide_target_arrow) {
 			/*

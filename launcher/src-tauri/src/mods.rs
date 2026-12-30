@@ -1,7 +1,8 @@
 //! The mods built into the game (xi-on-anything docs/mods.md), for the Addons view's Mods tab.
 //!
-//! Which ones a client has comes from the `mods` array of `host64 --features`. Their switches are
-//! in mods.cfg in the data folder, which every account's game shares.
+//! Which ones a client has comes from the `mods` array of `host64 --features`, and on a phone from
+//! the app's game library, which gives the same array. Their switches are in mods.cfg in the data
+//! folder, which every account's game shares.
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,6 +95,38 @@ fn touch_group(mods: &mut [Mod], cfg: &HashMap<(String, String), String>) {
 pub fn list(host: &Path, data: &Path) -> Option<Vec<Mod>> {
     let json = host.exists().then(|| crate::gfx::features(host)).flatten()?;
     merge(&json, &fs::read_to_string(cfg_path(data)).unwrap_or_default())
+}
+
+/// The mods of the phone's game library `lib` (a name or path, as dlopen takes it), or None when it
+/// does not list them.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn list_library(lib: &Path, data: &Path) -> Option<Vec<Mod>> {
+    let json = library_json(lib)?;
+    merge(&json, &fs::read_to_string(cfg_path(data)).unwrap_or_default())
+}
+
+/// What the library's xi_mods_json (host64.c) writes. It only reads, so a game played later in the
+/// same library starts as if this had not run.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn library_json(lib: &Path) -> Option<String> {
+    use std::ffi::{c_char, c_int, CString};
+    type ModsJson = unsafe extern "C" fn(*mut c_char, c_int) -> c_int;
+
+    let path = CString::new(lib.to_string_lossy().as_bytes()).ok()?;
+    let mut buf = vec![0u8; 64 << 10];
+    let n = unsafe {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            return None;
+        }
+        let f = libc::dlsym(handle, c"xi_mods_json".as_ptr());
+        if f.is_null() {
+            return None;
+        }
+        std::mem::transmute::<*mut libc::c_void, ModsJson>(f)(buf.as_mut_ptr().cast(), buf.len() as c_int)
+    };
+    buf.truncate(usize::try_from(n).ok()?);
+    String::from_utf8(buf).ok()
 }
 
 /// mods.cfg with one value changed. The other lines stay as they are.

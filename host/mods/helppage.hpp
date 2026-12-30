@@ -18,6 +18,8 @@ enum HelpTap {
 
 /* The build has the game's Help Desk. */
 bool helpdesk_ready(void);
+/* Whether this screen stands in for the game's Help Desk window. */
+bool helpdesk_up(void);
 void helpdesk_open(void);
 void helpdesk_close(void);
 /* Once a frame. Returns enum HelpTap: Escape can leave the Help Desk. */

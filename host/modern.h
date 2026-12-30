@@ -157,6 +157,43 @@ void modern_pad_record(
 int modern_pad_recording(void); /* the row being recorded, or -1 */
 const char *modern_pad_device(void); /* the controller's name, NULL with none */
 
+/*
+ * Config > Advanced's pages for a screen that draws them itself (the touch
+ * menu, host/mods/settings.cpp), in the Advanced list's order. Game thread.
+ * No pages until the menus are in.
+ */
+enum ModernRowKind {
+	MODERN_ROW_HEAD, /* names the rows under it */
+	MODERN_ROW_SWITCH, /* value 0 or 1 */
+	MODERN_ROW_CHOICE, /* value: one of opts, -1 for none */
+	MODERN_ROW_RANGE, /* value 0..n, text the setting */
+	MODERN_ROW_STEP, /* text the value; steps back and on */
+	MODERN_ROW_BUTTON, /* one thing to do */
+};
+
+struct ModernRow {
+	enum ModernRowKind kind;
+	const char *label, *help;
+	int value, n;
+	const char *const *opts;
+	char text[20];
+};
+
+int modern_pages(void);
+const char *modern_page_title(int p, const char **help);
+/* Bracket a page's time on screen. Closing it saves. */
+void modern_page_show(int p);
+void modern_page_done(int p);
+void modern_page_frame(int p);
+/* Row i of page p. Returns 0 past the last. */
+int modern_page_row(int p, int i, struct ModernRow *out);
+/*
+ * Sets a switch or a choice to v, steps a range or a step row by v (-1 or 1),
+ * or presses a button. A step row of the Gamepad page takes 0: it records
+ * the next button pressed. Returns 1 if it opened a mod's own window.
+ */
+int modern_page_set(int p, int i, int v);
+
 /* The game's Config setter, wrapped to follow its volumes (modern.c). */
 extern GuestFn rt_wrap_config_set;
 extern const GuestFn rt_orig_config_set;

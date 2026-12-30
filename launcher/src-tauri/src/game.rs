@@ -409,11 +409,6 @@ fn launch_mobile(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths
     args.extend(["--data-dir".into(), paths.config_dir.to_string_lossy().into_owned()]);
     args.extend(language_args(&cfg.language));
     addons::for_launch(&paths.config_dir, &account.id)?;
-    // the phone's game starts with its addon host off (android_main.c): on when the account has any
-    // addon enabled, which it then runs from the same data folder, as host64 does on a PC
-    if cfg!(target_os = "android") && addons::for_phone(&paths.config_dir, Some(&account.id)).is_ok_and(|s| !s.names.is_empty()) {
-        args.extend(["--android-addons".into(), "1".into()]);
-    }
     // the frame rate is modern.cfg's (Settings > Display, and the game's Config > Advanced), as on a
     // PC: no --fps-divisor, which would override it. One from before it moved there goes there once.
     let modern = crate::advanced::modern_file(&paths.config_dir);

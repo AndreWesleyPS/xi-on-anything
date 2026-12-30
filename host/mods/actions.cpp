@@ -82,6 +82,7 @@ enum Ctx {
 	CTX_MOUNT,
 	CTX_TRUST,
 	CTX_FELLOW,
+	CTX_EVENT,
 	CTX_COUNT,
 };
 
@@ -158,6 +159,8 @@ const Row ROWS[CTX_COUNT] = {
 	    { "Trade", CMD_FELLOW_TRADE, NULL, 0 },
 	    { "Talk", CMD_FELLOW_TALK, NULL, ENTER } },
 	  3 },
+	/* an event's text waits for a confirm, with or without a target */
+	{ { { "Next", 0, NULL, ENTER } }, 1 },
 };
 
 /* The keys beside the side keys, the same for any target. */
@@ -253,6 +256,8 @@ Ctx read_ctx(void)
 	uint32_t self = me >= 0 ? xi_game_entity((uint32_t)me) : 0;
 	if (!self)
 		return CTX_NONE;
+	if (mods_event_busy())
+		return CTX_EVENT;
 	uint32_t status = xi_game_rd32(self + ENT_STATUS);
 	if (status == ST_CHOCOBO)
 		return CTX_CHOCOBO;
@@ -282,7 +287,7 @@ Ctx read_ctx(void)
 	const char *n = S.target_name;
 	if (name_has(n, "Door") || name_has(n, "Gate"))
 		return CTX_DOOR;
-	if (name_has(n, " Point"))
+	if (name_has(n, " Point") && !name_has(n, "Home Point"))
 		return CTX_HELM;
 	return CTX_NPC;
 }

@@ -829,9 +829,9 @@ typedef struct GfxTouchShape {
 		hh; /* the centre, and half the width and height (round: hw) */
 	int kind, sym, pressed;
 	float alpha; /* 0..1: the whole shape's */
-	char label[8]; /* PILL and BUTTON without a symbol */
+	char label[16]; /* PILL and BUTTON without a symbol */
 } GfxTouchShape;
-#define GFX_TOUCH_MAX 24
+#define GFX_TOUCH_MAX 40
 void gfx_set_touch_shapes(const GfxTouchShape *shapes, int n);
 /* Waits for the GPU (tests). */
 void gfx_finish(void);

@@ -7,7 +7,7 @@
  * with the bags' new contents, so nothing here changes them itself. Use
  * runs /item with <st>: like the game's Use (2026-12-03 0x101f4970) it
  * opens the sub-target cursor, then makes the same call (0x101f1930).
- * Manual Sort is the game's own window.
+ * Manual Sort is only in the game's own window, so it is not here.
  *
  * The checks are the windows' own: equipped and bazaar items stay put,
  * a full bag takes nothing, and the Mog House bags move items only at
@@ -721,14 +721,9 @@ float top_bar(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		 BAGS[S.bag].name);
 	menu_list_caps(&S.list, dl, ImVec2(a.x + P(PAD) + P(184), y + P(3)),
 		       P(80), bn->n >= bn->max ? AMBER : DIM, count);
-	/* the game's sort menu: itmsortw */
-	menu_list_body_key(&S.list, dl, K_SORT * 1000 + 1, -1,
+	menu_list_body_key(&S.list, dl, K_SORT * 1000, -1,
 			   ImVec2(b.x - kw - P(4), a.y + P(4)),
 			   ImVec2(b.x - P(4), a.y + P(TOP_H) - P(4)),
-			   "Manual Sort", false, BAGS[S.bag].bag == RECYCLE);
-	menu_list_body_key(&S.list, dl, K_SORT * 1000, -1,
-			   ImVec2(b.x - 2 * kw - P(8), a.y + P(4)),
-			   ImVec2(b.x - kw - P(8), a.y + P(TOP_H) - P(4)),
 			   "Auto-sort", false, off);
 	dl->AddLine(ImVec2(a.x, a.y + P(TOP_H)), ImVec2(b.x, a.y + P(TOP_H)),
 		    LINE, P(1));
@@ -1083,8 +1078,6 @@ int tap_body(int id)
 	case K_ACT:
 		return tap_act(v);
 	case K_SORT:
-		if (v == 1)
-			return ITEMS_GAME;
 		mods_item_sort(BAGS[S.bag].bag);
 		if (fake())
 			fake_sort(BAGS[S.bag].bag);
