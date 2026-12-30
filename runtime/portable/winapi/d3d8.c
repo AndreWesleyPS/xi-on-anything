@@ -4796,6 +4796,24 @@ static void made_at(Guest *g, uint32_t p)
 }
 
 #endif
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * Whether the shadow's maker is up the stack. The translated code leaves out
+ * return addresses nobody reads, so old ones lie among those that count and
+ * guest_site may stop at one. The maker's is kept (stack_returns, wii.json),
+ * 0x54 up.
+ */
+static int shadow_calls(uint32_t esp)
+{
+	const uint32_t site = shadow_up();
+
+	for (uint32_t a = esp + 4; site && a <= esp + 0x60; a += 4)
+		if (rd32(a) - RD == site)
+			return 1;
+	return 0;
+}
+
+#endif
 /* CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture) */
 static void IDirect3DDevice8_CreateTexture(Guest *g)
 {
@@ -4811,6 +4829,9 @@ static void IDirect3DDevice8_CreateTexture(Guest *g)
 						      guest_site(g->esp)) >>
 				       32) :
 			    0;
+	if ((ARG(4) & USAGE_RENDERTARGET) && !g_test_site &&
+	    shadow_calls(g->esp))
+		g_site_up = shadow_up();
 	g_test_site = 0;
 	uint32_t p = new_texture(O_TEXTURE, ARG(1), ARG(2), ARG(3), ARG(4),
 				 ARG(5), ARG(6));
