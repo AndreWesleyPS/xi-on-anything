@@ -68,6 +68,8 @@ static int g_paired_matrix;
 #include "d3d8_slow.h"
 #endif
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
 /* --- the worker's side (d3d8_cmd.h) -------------------------------------------------------------------------- */
 /* the records */
 enum {
@@ -198,8 +200,15 @@ static void targets_invalidate(void);
 static void targets_forget(const GfxTex *t);
 static int g_ub_pending, g_pb_pending;
 static void ui_batch_flush(int why);
+static int g_skin_later; /* the skin holds quads to draw (skin_flush) */
+static void skin_flush(void);
 static void pb_flush(void);
 
+#define SKIN_FLUSH()                  \
+	do {                          \
+		if (g_skin_later)     \
+			skin_flush(); \
+	} while (0)
 #define UI_FLUSH(why)                        \
 	do {                                 \
 		if (g_ub_pending)            \
@@ -516,6 +525,8 @@ typedef struct Obj {
 	 */
 	uint64_t pack_hash;
 	uint32_t pack_gen;
+	uint8_t skin; /* repl is the skin's: its id (d3d8_set_skin) */
+	uint8_t watch; /* the skin takes its quads: its id */
 	uint32_t pw,
 		ph; /* render-target textures drawn at the screen's resolution (native_size): gpu's
                           * size, where the game sees width x height; 0 when they are the same */
@@ -1694,6 +1705,114 @@ void d3d8_set_vector_icons(int on)
 	}
 }
 
+/* The skin's textures by the hash of the game's (d3d8_set_skin). */
+enum { SKIN_MIN = 32, SKIN_MAX = 128 };
+struct skin_entry {
+	uint64_t hash;
+	uint32_t w;
+	GfxTex *tex;
+	uint8_t id;
+};
+static const struct d3d8_skin *g_skin;
+static struct skin_entry g_skins[64];
+static uint32_t g_nskins;
+
+/* Whether a texture has the size of one of the interface's sheets. */
+static int skin_sheet(const Obj *t)
+{
+	if (t->width == 1024 && t->height == 2048)
+		return 1;
+	return t->width == t->height && t->width >= SKIN_MIN &&
+	       t->width <= 2 * SKIN_MAX;
+}
+
+static int skin_sized(const Obj *t)
+{
+	return g_skin && t->kind == O_TEXTURE && skin_sheet(t);
+}
+
+static GfxTex *g_skin_atlas;
+static int g_skin_emitting; /* stage 0 draws with g_skin_atlas */
+
+int d3d8_skin_atlas(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+		    const uint8_t *bgra)
+{
+	const uint32_t n = D3D8_SKIN_ATLAS;
+	uint8_t *none;
+
+	if (bgra) {
+		if (!g_skin_atlas || x + w > n || y + h > n)
+			return 0;
+		gfx_tex_upload_rect(g_skin_atlas, 0, 0, x, y, w, h, bgra,
+				    w * 4);
+		return 1;
+	}
+	if (g_skin_atlas)
+		gfx_tex_destroy(g_skin_atlas);
+	g_skin_atlas = gfx_tex_create(GFX_TEX_2D, 21, n, n, 1, GFX_USE_SAMPLE);
+	none = calloc(n, n * 4);
+	if (g_skin_atlas && none)
+		gfx_tex_upload(g_skin_atlas, 0, 0, none, n * 4);
+	free(none);
+	return g_skin_atlas != NULL;
+}
+
+void d3d8_set_skin(const struct d3d8_skin *skin)
+{
+	if (!skin && !g_skin)
+		return;
+	d3dw_sync_at("d3d8_set_skin");
+	SKIN_FLUSH();
+	UI_FLUSH(D3D8_UB_STATE);
+	PB_FLUSH();
+	g_skin = skin;
+	/* Pick every texture's replacement again at its next draw. */
+	for (uint32_t i = 1; i < g_nobjs; ++i) {
+		Obj *t = OBJ_AT(i);
+		Obj *s;
+
+		if (t->kind != O_TEXTURE || !t->gpu || !t->nsubs ||
+		    !skin_sheet(t))
+			continue;
+		t->watch = 0;
+		if (t->skin)
+			t->repl = NULL, t->skin = 0;
+		s = obj(t->subs[0]);
+		if (s && s->mem && !gpu_owned(s))
+			s->dirty = 1, t->dirty = 1;
+	}
+	for (uint32_t i = 0; i < g_nskins; ++i)
+		gfx_tex_destroy(g_skins[i].tex);
+	g_nskins = 0;
+	++g_pack_gen;
+}
+
+/* The skin's texture for one of this hash, or NULL. */
+static const struct skin_entry *skin_pick(uint64_t hash, const Obj *level0,
+					  const uint8_t *px, uint32_t pitch)
+{
+	struct skin_entry e = { .hash = hash, .w = level0->width };
+	uint32_t size = 0;
+	int id = 0;
+	uint8_t *art;
+
+	for (uint32_t i = 0; i < g_nskins; ++i)
+		if (g_skins[i].hash == hash && g_skins[i].w == e.w)
+			return &g_skins[i];
+	if (g_nskins == ARRAY_SIZE(g_skins))
+		return NULL;
+	art = g_skin->texture(hash, level0->width, level0->height,
+			      level0->format, px, pitch, &size, &id);
+	if (art && size && !(size & (size - 1)))
+		e.tex = source_texture(art, size);
+	free(art);
+	if (!e.tex)
+		return NULL;
+	e.id = (uint8_t)id;
+	g_skins[g_nskins] = e;
+	return &g_skins[g_nskins++];
+}
+
 /*
  * The pack's entry for a w x h texture of this hash, loaded: a distance-field
  * one first, where the back end draws them, then the others; High Res Glyphs
@@ -1748,14 +1867,18 @@ static GfxTex *texture_replacement(Obj *t, const Obj *level0, uint32_t *pad,
 {
 	*pad = *pad_min = 0, *entry = NULL, *mips = 0;
 	t->pack_hash = 0;
+	t->skin = t->watch = 0;
 	if (g_texlog < 0)
 		g_texlog = getenv("FFXI_TEXLOG") &&
 			   getenv("FFXI_TEXLOG")[0] == '1';
 	int sourced = g_source && g_vector_icons && t->width <= SOURCE_MAX &&
 		      t->height <= SOURCE_MAX;
-	if (t->kind != O_TEXTURE || (!g_npack && !g_texlog && !sourced))
+	int skinned = skin_sized(t);
+
+	if (t->kind != O_TEXTURE ||
+	    (!g_npack && !g_texlog && !sourced && !skinned))
 		return NULL;
-	int sized = g_texlog || sourced;
+	int sized = g_texlog || sourced || skinned;
 	for (uint32_t i = 0; i < g_npack && !sized; ++i)
 		sized = g_pack[i].w == t->width && g_pack[i].h == t->height;
 	if (!sized)
@@ -1768,6 +1891,22 @@ static GfxTex *texture_replacement(Obj *t, const Obj *level0, uint32_t *pad,
 	uint64_t hash = 0xcbf29ce484222325ull;
 	for (size_t i = 0; i < n; ++i)
 		hash = (hash ^ p[i]) * 0x100000001b3ull;
+	if (skinned && t->width > SKIN_MAX) {
+		uint32_t size;
+		int id = 0;
+
+		free(g_skin->texture(hash, t->width, t->height, level0->format,
+				     p, pitch, &size, &id));
+		t->watch = (uint8_t)id;
+	} else if (skinned) {
+		const struct skin_entry *sk = skin_pick(hash, level0, p, pitch);
+
+		if (sk) {
+			t->skin = sk->id;
+			*mips = 1;
+			return sk->tex;
+		}
+	}
 	if (pack_has(hash, t->width, t->height)) {
 		t->pack_hash = hash;
 		t->pack_gen = g_pack_gen;
@@ -1832,6 +1971,10 @@ static GfxTex *texture_replacement(Obj *t, const Obj *level0, uint32_t *pad,
 /* A texture about to be drawn with: levels written since their last upload go up first. */
 static GfxTex *texture_for_draw_obj(Obj *t, int *kind)
 {
+	if (g_skin_emitting) {
+		*kind = 1;
+		return g_skin_atlas;
+	}
 	if (!t || !t->gpu || (t->kind != O_TEXTURE && t->kind != O_CUBE))
 		return NULL;
 	t->drawn = g_ws.frame;
@@ -4005,6 +4148,7 @@ static void z3_census_frame(void)
 #endif
 static void IDirect3DDevice8_Present(Guest *g)
 {
+	SKIN_FLUSH();
 	UI_FLUSH(D3D8_UB_PRESENT);
 	PB_FLUSH();
 	d3dw_check_buffers(); /* (the worker idle: Present waits for it) */
@@ -4998,6 +5142,7 @@ static void IDirect3DDevice8_CreateImageSurface(Guest *g)
 static void IDirect3DDevice8_CopyRects(Guest *g)
 {
 	g_ws.copies++;
+	SKIN_FLUSH();
 	UI_FLUSH(D3D8_UB_COPY);
 	PB_FLUSH();
 	WORLD_FLUSH();
@@ -5108,6 +5253,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 /* SetRenderTarget(pRenderTarget, pNewZStencil): NULL render target keeps the current one */
 static void IDirect3DDevice8_SetRenderTarget(Guest *g)
 {
+	SKIN_FLUSH();
 	UI_FLUSH(D3D8_UB_TARGET);
 	PB_FLUSH();
 	WORLD_FLUSH();
@@ -5173,6 +5319,7 @@ static void apply_targets(void);
 /* Clear(Count, pRects, Flags, Color, Z, Stencil): D3DRECTs are x1, y1, x2, y2 */
 static void IDirect3DDevice8_Clear(Guest *g)
 {
+	SKIN_FLUSH();
 	UI_FLUSH(D3D8_UB_CLEAR);
 	PB_FLUSH();
 	WORLD_FLUSH();
@@ -7308,8 +7455,9 @@ static void IDirect3DDevice8_DrawIndexedPrimitive(Guest *g)
  * the quad over the ink box of the glyph instead. The texels match where they
  * overlap, so it lands where the game put it.
  */
-static uint32_t g_quad_buf
-	[3]; /* fit_quad's, widen_quad's and inset_quad's quads (d3d8_setup) */
+/* fit_quad's, widen_quad's, inset_quad's, skin_draw's, d3d8_skin_emit's */
+static uint32_t g_quad_buf[5];
+enum { SKIN_STRIP = 128 }; /* the most quads in one of the skin's strips */
 
 static uint32_t fit_quad(uint32_t data, const Obj *t)
 {
@@ -7573,6 +7721,250 @@ static uint32_t edge_quad(uint32_t data, const Obj *t)
 	return buf;
 }
 
+/* What a colour comes to under a stage's op: modulate, 2x or 4x. */
+static uint32_t skin_shown(uint32_t argb, uint32_t color_op, uint32_t alpha_op)
+{
+	uint32_t c = color_op == 6 ? 4 : color_op == 5 ? 2 : 1;
+	uint32_t a = alpha_op == 6 ? 4 : alpha_op == 5 ? 2 : 1;
+	uint32_t out = 0;
+
+	for (int i = 0; i < 32; i += 8) {
+		uint32_t v = (argb >> i & 0xff) * (i == 24 ? a : c);
+
+		out |= (v > 255 ? 255 : v) << i;
+	}
+	return out;
+}
+
+/* The state the held quads were drawn with, and one texture that was set. */
+static struct {
+	uint32_t rs[256], tss[32], vp[6], tex;
+} g_skin_state;
+
+static void skin_quad_of(uint32_t data, const Obj *t, struct d3d8_skin_quad *q)
+{
+	const State *s = &g_dev.cur;
+	const Obj *rt = cur_rt();
+	const Obj *rtt = rt ? rt->container_obj : NULL;
+
+	for (uint32_t i = 0; i < 4; ++i) {
+		const uint32_t at = data + 28u * i;
+
+		q->x[i] = u2f(rd32(at));
+		q->y[i] = u2f(rd32(at + 4));
+		q->argb[i] = rd32(at + 16);
+		q->u[i] = u2f(rd32(at + 20)) * (float)t->width;
+		q->v[i] = u2f(rd32(at + 24)) * (float)t->height;
+	}
+	q->z = u2f(rd32(data + 8));
+	q->rhw = u2f(rd32(data + 12));
+	q->color = skin_shown(q->argb[0], s->tss[0][1], s->tss[0][4]);
+	q->blend = s->rs[171] == 3 ? D3D8_SKIN_TAKE : /* REVSUBTRACT */
+			   s->rs[20] == 2 ? D3D8_SKIN_ADD :
+					    D3D8_SKIN_OVER;
+	q->sx = rtt && rtt->pw ? (float)rtt->pw / (float)rtt->width : 1.0f;
+	q->sy = rtt && rtt->pw ? (float)rtt->ph / (float)rtt->height : 1.0f;
+}
+
+/* Quads are held only while they share a viewport. */
+static void skin_hold_begin(void)
+{
+	if (g_skin_later &&
+	    memcmp(g_skin_state.vp, g_dev.cur.vp, sizeof(g_skin_state.vp)))
+		skin_flush();
+}
+
+static void skin_hold(void)
+{
+	const State *s = &g_dev.cur;
+
+	if (g_skin_later)
+		return;
+	g_skin_later = 1;
+	memcpy(g_skin_state.rs, s->rs, sizeof(g_skin_state.rs));
+	memcpy(g_skin_state.tss, s->tss[0], sizeof(g_skin_state.tss));
+	memcpy(g_skin_state.vp, s->vp, sizeof(g_skin_state.vp));
+	g_skin_state.tex = s->tex[0];
+}
+
+static void skin_flush(void)
+{
+	if (!g_skin_later || g_skin_emitting)
+		return;
+	if (g_skin && g_skin->flush)
+		g_skin->flush();
+	g_skin_later = 0;
+}
+
+/* Adds a quad to the strip at buf, joined by triangles of no area. */
+static uint32_t skin_strip(uint32_t buf, uint32_t verts,
+			   const struct d3d8_skin_quad *q)
+{
+	const float k = 1.0f / D3D8_SKIN_ATLAS;
+	uint8_t *v = GUEST_PTR(buf);
+	uint32_t at;
+
+	if (verts) {
+		memcpy(v + verts * 28, v + (verts - 1) * 28, 28);
+		verts += 2;
+	}
+	at = buf + verts * 28;
+	for (uint32_t i = 0; i < 4; ++i, at += 28) {
+		wr32(at, f2u(q->x[i]));
+		wr32(at + 4, f2u(q->y[i]));
+		wr32(at + 8, f2u(q->z));
+		wr32(at + 12, f2u(q->rhw));
+		wr32(at + 16, q->argb[i]);
+		wr32(at + 20, f2u(q->u[i] * k));
+		wr32(at + 24, f2u(q->v[i] * k));
+	}
+	if (verts)
+		memcpy(v + (verts - 1) * 28, v + verts * 28, 28);
+	return verts + 4;
+}
+
+void d3d8_skin_emit(const struct d3d8_skin_quad *q, uint32_t n)
+{
+	/* arguments: the texture, then the vertex colour. Ops: modulate */
+	static const uint8_t TSS[][2] = {
+		{ 1, 4 },  { 2, 2 },  { 3, 0 },	 { 4, 4 },  { 5, 2 },
+		{ 6, 0 },  { 11, 0 }, { 13, 3 }, { 14, 3 }, { 16, 2 },
+		{ 17, 2 }, { 18, 0 }, { 24, 0 },
+	};
+	static struct {
+		uint32_t rs[256], tss[2][32], vp[6], tex, vs, ps;
+	} was;
+	State *s = &g_dev.cur;
+	const uint32_t buf = g_quad_buf[4];
+	/* Squeezed, each quad is placed by its own box, so it goes alone. */
+	const uint32_t most = g_ui_squeezed ? 1 : SKIN_STRIP;
+
+	if (!n || !g_skin_later || !g_skin_atlas || !obj(g_skin_state.tex))
+		return;
+	memcpy(was.rs, s->rs, sizeof(was.rs));
+	memcpy(was.tss, s->tss, sizeof(was.tss));
+	memcpy(was.vp, s->vp, sizeof(was.vp));
+	was.tex = s->tex[0];
+	was.vs = s->vs;
+	was.ps = s->ps;
+	memcpy(s->rs, g_skin_state.rs, sizeof(was.rs));
+	memcpy(s->tss[0], g_skin_state.tss, sizeof(g_skin_state.tss));
+	memcpy(s->vp, g_skin_state.vp, sizeof(was.vp));
+	for (size_t i = 0; i < ARRAY_SIZE(TSS); ++i)
+		s->tss[0][TSS[i][0]] = TSS[i][1];
+	s->tss[1][1] = s->tss[1][4] = 1; /* DISABLE */
+	s->rs[15] = 0; /* ALPHATESTENABLE */
+	s->rs[19] = 2; /* SRCBLEND ONE */
+	s->rs[20] = 6; /* DESTBLEND INVSRCALPHA */
+	s->rs[27] = 1; /* ALPHABLENDENABLE */
+	s->tex[0] = g_skin_state.tex;
+	s->vs = 0x144;
+	s->ps = 0;
+	g_skin_emitting = 1;
+	g_pipe_gen++;
+	g_u_gen++;
+	g_pb_sgen++;
+	s->rs[171] = 1; /* BLENDOP ADD */
+	while (n) {
+		const uint32_t op = q->blend == D3D8_SKIN_TAKE ? 3 : 1;
+		uint32_t k = 1, verts = 0;
+
+		if (s->rs[171] != op) {
+			UI_FLUSH(D3D8_UB_STATE);
+			s->rs[171] = op;
+			g_pipe_gen++;
+		}
+		while (k < n && k < most && q[k].rhw == q->rhw &&
+		       (q[k].blend == D3D8_SKIN_TAKE) == (op == 3))
+			++k;
+		for (uint32_t i = 0; i < k; ++i)
+			verts = skin_strip(buf, verts, &q[i]);
+		draw(5, verts - 2, 0, 0, 0, buf, 28);
+		n -= k;
+		q += k;
+	}
+	UI_FLUSH(D3D8_UB_STATE);
+	g_skin_emitting = 0;
+	memcpy(s->rs, was.rs, sizeof(was.rs));
+	memcpy(s->tss, was.tss, sizeof(was.tss));
+	memcpy(s->vp, was.vp, sizeof(was.vp));
+	s->tex[0] = was.tex;
+	s->vs = was.vs;
+	s->ps = was.ps;
+	g_pipe_gen++;
+	g_u_gen++;
+	g_pb_sgen++;
+}
+
+/* Offers a quad of a sheet that keeps its own art. 1 if the skin took it. */
+static int skin_take(uint32_t data, const Obj *t)
+{
+	struct d3d8_skin_quad q;
+	int f;
+
+	if (!g_skin || !g_skin->quad)
+		return 0;
+	skin_hold_begin();
+	skin_quad_of(data, t, &q);
+	f = g_skin->quad(t->watch, &q);
+	if (f & D3D8_SKIN_LATER)
+		skin_hold();
+	return (f & (D3D8_SKIN_DROP | D3D8_SKIN_LATER)) != 0;
+}
+
+/*
+ * Shows a quad to the skin and draws it as the skin wants it. The state it
+ * changes is put back after.
+ */
+static void skin_draw(uint32_t data, const Obj *t)
+{
+	State *s = &g_dev.cur;
+	const uint32_t rs[] = { s->rs[15], s->rs[19], s->rs[20], s->rs[27] };
+	const uint32_t au = s->tss[0][13], av = s->tss[0][14];
+	const uint32_t buf = g_quad_buf[3];
+	struct d3d8_skin_quad q;
+	int f, inside = 1;
+
+	skin_hold_begin();
+	skin_quad_of(data, t, &q);
+	for (int i = 0; i < 4; ++i)
+		inside &= q.u[i] >= 0.0f && q.u[i] <= (float)t->width &&
+			  q.v[i] >= 0.0f && q.v[i] <= (float)t->height;
+	f = g_skin && g_skin->quad ? g_skin->quad(t->skin, &q) : 0;
+	if (f & D3D8_SKIN_LATER)
+		skin_hold();
+	if (f & (D3D8_SKIN_DROP | D3D8_SKIN_LATER))
+		return;
+	SKIN_FLUSH(); /* before this quad's state is set */
+	memcpy(GUEST_PTR(buf), GUEST_PTR(data), 4 * 28);
+	for (uint32_t i = 0; i < 4; ++i) {
+		wr32(buf + 28u * i, f2u(q.x[i]));
+		wr32(buf + 28u * i + 4, f2u(q.y[i]));
+		wr32(buf + 28u * i + 16, q.argb[i]);
+	}
+	if (inside) /* filtered, the far side of the sheet would show */
+		s->tss[0][13] = s->tss[0][14] = 3; /* CLAMP */
+	if (f & D3D8_SKIN_BLEND) {
+		if (!s->rs[27]) /* drawn solid: its alpha means nothing */
+			for (uint32_t i = 0; i < 4; ++i)
+				wr32(buf + 28u * i + 16,
+				     q.argb[i] | 0xff000000u);
+		s->rs[15] = 0; /* ALPHATESTENABLE */
+		s->rs[19] = 5; /* SRCBLEND SRCALPHA */
+		s->rs[20] = 6; /* DESTBLEND INVSRCALPHA */
+		s->rs[27] = 1; /* ALPHABLENDENABLE */
+	}
+	g_pipe_gen++;
+	draw(5, 2, 0, 0, 0, buf, 28);
+	s->rs[15] = rs[0];
+	s->rs[19] = rs[1];
+	s->rs[20] = rs[2];
+	s->rs[27] = rs[3];
+	s->tss[0][13] = au;
+	s->tss[0][14] = av;
+	g_pipe_gen++;
+}
+
 /* The COM method's work, d3d8_host_draw_up's and d3d8_ui_draw's. */
 static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		    uint32_t stride)
@@ -7590,7 +7982,9 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 	Obj *t0 = ui_quad ? cur_tex(0) : NULL;
 	uint32_t halo = 0;
 
-	if (t0) {
+	if (t0 && t0->watch && skin_take(data, t0))
+		goto done;
+	if (t0 && !t0->skin) {
 		if (t0->repl) {
 			if (t0->repl_entry &&
 			    ((const PackEntry *)t0->repl_entry)->nglyphs)
@@ -7626,7 +8020,9 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		}
 	}
 
-	if (halo) {
+	if (t0 && t0->skin) {
+		skin_draw(data, t0);
+	} else if (halo) {
 		uint32_t t = g_dev.cur.tex[0];
 
 		/* the full-size silhouette in place of its copy */
@@ -7648,6 +8044,7 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 	} else {
 		draw(prim, count, 0, 0, 0, data, stride);
 	}
+done:
 	if (g_dev.cur.stream[0])
 		bind(&g_dev.cur.stream[0], 0);
 	g_dev.cur.stride[0] = 0;
@@ -8428,9 +8825,6 @@ void d3d8_set_drawkinds(int on)
 	g_drawkinds = on != 0;
 }
 #define DK_FXMESH 99
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#endif
 struct DkRange {
 	uint32_t lo, hi;
 	uint8_t kind;
@@ -10272,6 +10666,7 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 	g_ws.draws++;
 	if (g_skip_frame)
 		return;
+	SKIN_FLUSH();
 	WORLD_FLUSH();
 	uint32_t n = prim_vertices(prim, count);
 	if (!n)
@@ -10969,8 +11364,8 @@ static void draw_packet_now(uint32_t prim, uint32_t count, uint32_t start,
 	    (!ui_clip_axis(d, 0, g_ui_clip_box[0], g_ui_clip_box[2]) ||
 	     !ui_clip_axis(d, 1, g_ui_clip_box[1], g_ui_clip_box[3])))
 		return; /* wholly outside the clip */
-	if (d->vs.rhw &&
-	    (g_dev.rt == g_dev.backbuffer || menu_target(cur_rt()))) {
+	if (d->vs.rhw && (g_ui_mute || g_dev.rt == g_dev.backbuffer ||
+			  menu_target(cur_rt()))) {
 		if (g_ui_squeezed || d3d8_hide_cursor || g_ui_mute ||
 		    d3d8_hide_target_arrow) {
 			/*
@@ -13125,8 +13520,9 @@ void d3d8_setup(void)
 #endif
 	g_fade_scissor = !(getenv("FFXI_FADE_SCISSOR") &&
 			   getenv("FFXI_FADE_SCISSOR")[0] == '0');
-	for (int i = 0; i < 3; ++i)
-		g_quad_buf[i] = gheap_alloc(4 * 28, 1);
+	for (int i = 0; i < 5; ++i)
+		g_quad_buf[i] =
+			gheap_alloc((i == 4 ? 6 * SKIN_STRIP : 4) * 28, 1);
 	g_vtbl[O_D3D] = make_vtbl("IDirect3D8", kD3D8);
 	g_vtbl[O_DEVICE] = make_vtbl("IDirect3DDevice8", kDevice);
 	g_vtbl[O_TEXTURE] = make_vtbl("IDirect3DTexture8", kTexture);

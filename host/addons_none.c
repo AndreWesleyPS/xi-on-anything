@@ -6,14 +6,15 @@
  * JS over the canvas).
  */
 #include <stdint.h>
+#include <string.h>
 
 #include "addons/addons.h"
 #include "addons/d3d_ffi.h"
 #include "mods/mods.h"
+#include "mods/padset.h"
 
 #ifdef FFXI_WII
 #include <stdlib.h>
-#include <string.h>
 
 #include "build.h"
 #include "gwin.h"
@@ -404,4 +405,28 @@ int mods_escape(void)
 void addons_set_cfg(const char *path)
 {
 	(void)path;
+}
+
+void padset_get(struct padset *out)
+{
+	memset(out, 0, sizeof(*out));
+}
+
+void padset_label(const struct padset *s, int i, char *out, size_t n)
+{
+	(void)s;
+	(void)i;
+	if (n)
+		out[0] = 0;
+}
+
+int padset_shown(const struct padset *s, int i)
+{
+	(void)s;
+	(void)i;
+	return 0;
+}
+
+void padpage_show(void)
+{
 }

@@ -580,6 +580,11 @@ void helpio_mark(void)
 #endif
 }
 
+void helpio_unmark(void)
+{
+	marked = 0;
+}
+
 void helpio_close_opened(void)
 {
 	if (!marked || helpio_fake())

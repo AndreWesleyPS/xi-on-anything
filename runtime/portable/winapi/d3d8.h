@@ -85,6 +85,64 @@ typedef uint8_t *(*D3d8TextureSource)(uint32_t w, uint32_t h, uint32_t format,
 				      const uint8_t *level0, uint32_t pitch,
 				      uint32_t *size);
 void d3d8_set_texture_source(D3d8TextureSource fn);
+/*
+ * A skin for the interface (host/svc/skin.h).
+ *
+ * texture sees the interface's sheets as the game uploads them, by the FNV-1a
+ * hash of their first level: square ones of 32 to 256 texels, and the
+ * 1024x2048 font. It sets *id to 1 to 255 for a sheet it wants, else leaves
+ * it 0. Up to 128 texels it may also return a malloc'd A8R8G8B8 image
+ * *size x *size (a power of two) to draw instead. The skin wins over texture
+ * packs.
+ *
+ * quad sees each interface quad drawn with a sheet it wanted, and returns
+ * D3D8_SKIN_* flags. With LATER it takes the quad over: flush is called before
+ * anything else is drawn, for it to draw its own in that place with
+ * d3d8_skin_emit. All three may run on the draw worker.
+ */
+/* How a quad goes on what is there: over it, added to it or taken from it. */
+enum d3d8_skin_blend {
+	D3D8_SKIN_OVER,
+	D3D8_SKIN_ADD,
+	D3D8_SKIN_TAKE,
+};
+struct d3d8_skin_quad {
+	/* top left, top right, bottom left, bottom right */
+	float x[4], y[4];
+	float u[4], v[4]; /* in texels, read only */
+	uint32_t argb[4];
+	float z, rhw;
+	uint32_t color; /* the first corner's, as it shows. Read only */
+	float sx, sy; /* pixels of the target to a unit of x, y. Read only */
+	enum d3d8_skin_blend blend; /* used only by d3d8_skin_emit */
+};
+enum {
+	D3D8_SKIN_DROP = 1, /* do not draw it */
+	D3D8_SKIN_BLEND = 2, /* blend by its alpha, whatever the game set */
+	D3D8_SKIN_LATER = 4, /* do not draw it, and call flush */
+};
+struct d3d8_skin {
+	uint8_t *(*texture)(uint64_t hash, uint32_t w, uint32_t h,
+			    uint32_t format, const uint8_t *level0,
+			    uint32_t pitch, uint32_t *size, int *id);
+	int (*quad)(int id, struct d3d8_skin_quad *q);
+	void (*flush)(void);
+};
+/* NULL for none. Setting it again asks for every texture again. */
+void d3d8_set_skin(const struct d3d8_skin *skin);
+/*
+ * The skin's own image, D3D8_SKIN_ATLAS square. Writes B, G, R, A bytes to a
+ * part of it, or with bgra NULL starts a new empty one. 0 on failure.
+ */
+enum { D3D8_SKIN_ATLAS = 2048 };
+int d3d8_skin_atlas(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+		    const uint8_t *bgra);
+/*
+ * Draws quads of that image. argb multiplies it: 0xffffffff leaves it alone.
+ * The colours must already be multiplied by their alpha, which must be 0 for
+ * any blend but D3D8_SKIN_OVER.
+ */
+void d3d8_skin_emit(const struct d3d8_skin_quad *q, uint32_t n);
 /* The game is loading one of its water models (host64's hook on the model loader): 1 before, 0 after.
  * The vertex buffers made meanwhile are the model's, and draws from them are drawn as water. */
 void d3d8_water_loading(int on);

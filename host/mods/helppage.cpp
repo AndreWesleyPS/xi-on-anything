@@ -10,8 +10,8 @@
  * how to search, a field that types through lineedit.c, then a search
  * as the game's own keyword line does (helpio.c). The results and an
  * answer are the game's text. Back and Escape go one step back; at the
- * first list they leave the Help Desk. Its mentor and primer windows
- * stay the game's.
+ * first list they leave the Help Desk. The Windows card shows its mentor
+ * and primer windows.
  *
  * "OK" is ours. "Cancel." is the game's help line 379.
  */
@@ -360,6 +360,11 @@ void helpdesk_open(void)
 	}
 }
 
+bool helpdesk_up(void)
+{
+	return S.g.on;
+}
+
 void helpdesk_close(void)
 {
 	stop_typing();
@@ -382,6 +387,11 @@ int helpdesk_frame(void)
 			return HELPDESK_STAY;
 		fprintf(stderr, "[helpdesk] Escape on our rows\n");
 		return HELPDESK_BACK;
+	}
+	/* the primer opens pictures under the sheet: make way for it */
+	if (mods_window_shown()) {
+		helpio_unmark();
+		return HELPDESK_CLOSE;
 	}
 	g->step = helpio_step();
 	if (g->step != was)

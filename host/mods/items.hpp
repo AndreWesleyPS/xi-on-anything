@@ -16,7 +16,6 @@ enum ItemsTap {
 	ITEMS_BACK,
 	ITEMS_CLOSE, /* close the sheet */
 	ITEMS_EQUIP, /* close the sheet and open Equipment */
-	ITEMS_GAME, /* close the sheet and open the game's Items window */
 };
 
 /* The build can send the item packets, and the bags are there. */

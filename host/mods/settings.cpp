@@ -15,6 +15,11 @@
  * Labels and choices are the game's own (ROM/119/51.DAT and string table
  * 55650). Where a game page lays out a grid of choices, the row shows them
  * as segments, a switch for ON / OFF, or - and + for a slider.
+ *
+ * Gamepad and Advanced are host/modern.c's pages, drawn here from its rows.
+ * Advanced is a level of its own: its pages take the left column, and Back
+ * returns to Config. Misc. 2's Key Assignment is left out: it needs the
+ * game's own window.
  */
 #include <stdio.h>
 #include <string.h>
@@ -27,8 +32,10 @@
 #include "menulist.hpp"
 extern "C" {
 #include "../modern.h"
+#include "../touch.h"
 }
 #include "mods.h"
+#include "padset.h"
 #include "ui.hpp"
 
 namespace
@@ -36,7 +43,7 @@ namespace
 
 /* --- the pages ------------------------------------------------------------ */
 
-enum DefKind { D_HEAD, D_SWITCH, D_SEG, D_RANGE, D_GAME };
+enum DefKind { D_HEAD, D_SWITCH, D_SEG, D_RANGE };
 
 /* Settings that are not a plain id, or need more than a set. */
 enum Special {
@@ -88,12 +95,6 @@ Def range(const char *label, int id, int lo, int hi, int step,
 {
 	return Def{ D_RANGE,	       label, "", id,	-1,	NULL, tags,
 		    tags ? hi + 1 : 0, lo,    hi, step, special };
-}
-
-/* A row that opens the game's own page (the hub runs its Config row). */
-Def game(const char *label)
-{
-	return Def{ D_GAME, label, "", -1, -1, NULL, NULL, 0, 0, 0, 0, 0 };
 }
 
 const char *const TYPE12[2] = { "Type 1", "Type 2" };
@@ -160,17 +161,13 @@ const char *const KEYBOARD[3] = { "Full", "Compact 1", "Compact 2" };
 const char *const ASPECT[6] = { "4:3", "15:9", "15:10", "16:9", "16:10", "5:4" };
 const char *const FULL_COMPACT[2] = { "Full", "Compact" };
 const char *const DYN_STATIC[2] = { "Dynamic", "Static" };
-enum { MISC2_MACRO_SIZE = 10 };
+enum { MISC2_MACRO_SIZE = 6 };
 const Def MISC2[] = {
 	range("Clipping plane", 62, 0, 25, 1),
 	sw("Footstep effects", 63, 0),
 	range("Animation frame rate", 64, 0, 3, 1),
 	seg("Keyboard size", 66, KEYBOARD, V012, 3),
 	range("Background aspect ratio", 67, 0, 5, 1, SP_NONE, ASPECT),
-	head("Key assignment"),
-	game("Movement"),
-	game("Commands"),
-	game("Default"),
 	head("Macro palette"),
 	seg("Size", 157, FULL_COMPACT, V01, 2),
 	seg("Position", 158, DYN_STATIC, V01, 2),
@@ -218,14 +215,6 @@ const Def GLOBAL[] = {
 	    SP_AUTO_DC),
 };
 
-const Def GAMEPAD[] = {
-	game("Gamepad"),
-};
-
-const Def ADVANCED[] = {
-	game("Advanced"),
-};
-
 struct PageDef {
 	const Def *defs;
 	int n;
@@ -245,8 +234,8 @@ const PageDef PAGES[CONFIG_PAGES] = {
 	{},
 	PAGE(MOUSE),
 	PAGE(GLOBAL),
-	PAGE(GAMEPAD),
-	PAGE(ADVANCED),
+	{},
+	{},
 };
 #undef PAGE
 
@@ -413,7 +402,7 @@ const char *const RESET_ASK[2] = { "Reset", "Cancel" };
 
 /* --- state --------------------------------------------------------------- */
 
-enum { MAX_ROWS = 96, CHAT_NOTE_PAGES = 3 };
+enum { MAX_ROWS = 96, MAX_ADV = 16 };
 
 /* What a drawn row does when tapped. */
 enum Act {
@@ -426,6 +415,9 @@ enum Act {
 	A_RGB, /* the open colour's editor */
 	A_FX, /* arg: -1 a switch's bit in fx_bit, else the from row */
 	A_RESET, /* arg: 0x10194f30's n */
+	A_PAGE, /* Advanced's page arg */
+	A_HOST, /* row arg of the host's page */
+	A_CONTROLS, /* the on-screen controller's setup */
 };
 
 struct RowAct {
@@ -452,6 +444,9 @@ struct St {
 	uint32_t edit_val = 0;
 	uint32_t colors[256];
 	int fx = 0;
+	int adv = -1; /* Advanced's page, -1 its list */
+	int host = -1; /* the host/modern.c page on screen, or -1 */
+	struct ModernRow host_rows[MAX_ROWS];
 	int ask = 0; /* a Default asking: its reset n */
 	bool terms_off = false; /* the game turned the term filter back off */
 	bool chat_mod = false, macro_mod = false, style_ok = false,
@@ -551,6 +546,20 @@ void set_def(const Def *d, int v)
 
 /* --- leaving and entering pages ------------------------------------------ */
 
+/* The host/modern.c page that the picked page shows, or -1. */
+int host_page(void)
+{
+	const char *help;
+
+	if (S.page == CONFIG_ADVANCED)
+		return S.adv;
+	if (S.page == CONFIG_GAMEPAD)
+		for (int k = 0; k < modern_pages(); ++k)
+			if (!strcmp(modern_page_title(k, &help), "Gamepad"))
+				return k;
+	return -1;
+}
+
 void commit(void)
 {
 	if (S.filters) {
@@ -571,6 +580,9 @@ void commit(void)
 	S.info = S.info0 = -1;
 	S.edit = -1;
 	S.ask = 0;
+	if (S.host >= 0)
+		modern_page_done(S.host);
+	S.host = -1;
 }
 
 void load_page(void)
@@ -587,12 +599,16 @@ void load_page(void)
 	} else if (S.page == CONFIG_MISC) {
 		S.info = S.info0 = mods_char_info();
 	}
+	S.host = host_page();
+	if (S.host >= 0)
+		modern_page_show(S.host);
 }
 
-void show_page(int page)
+void show_page(int page, int adv = -1)
 {
 	commit();
 	S.page = page;
+	S.adv = adv;
 	menu_list_rows_top(&S.list);
 	load_page();
 }
@@ -675,10 +691,6 @@ void rows_defs(void)
 				r->tag = "-"; /* window 2's -1: never set */
 			break;
 		default:
-			r->end = MENU_END_TAG;
-			r->tag = S.page == CONFIG_GAMEPAD ? "Opens program" :
-							    "Game page";
-			r->value = 1;
 			break;
 		}
 	}
@@ -861,11 +873,77 @@ void rows_effects(void)
 	}
 }
 
+void rows_advanced(void)
+{
+	for (int k = 0; k < modern_pages(); ++k) {
+		MenuRow *r = add(A_PAGE, k);
+
+		r->label = modern_page_title(k, &r->help);
+	}
+}
+
+void rows_host(void)
+{
+	if (XI_TOUCH && S.page == CONFIG_GAMEPAD) {
+		MenuRow *r = add(A_CONTROLS, 0);
+
+		r->label = "On-Screen Controller";
+		r->help = "Go back to it, pick its buttons, and make "
+			  "shortcuts.";
+	}
+	for (int i = 0; i < MAX_ROWS; ++i) {
+		struct ModernRow *m = &S.host_rows[i];
+		MenuRow *r;
+
+		if (!modern_page_row(S.host, i, m))
+			break;
+		if (m->kind == MODERN_ROW_HEAD) {
+			add_head(m->label);
+			continue;
+		}
+		r = add(A_HOST, i);
+		r->label = m->label;
+		r->help = m->help;
+		r->value = m->value;
+		r->tag = m->text;
+		switch (m->kind) {
+		case MODERN_ROW_SWITCH:
+			r->end = MENU_END_SWITCH;
+			break;
+		case MODERN_ROW_CHOICE:
+			r->end = MENU_END_SEGMENTS;
+			r->segs = m->opts;
+			r->nsegs = m->n;
+			break;
+		case MODERN_ROW_RANGE:
+			r->end = MENU_END_RANGE;
+			r->lo = 0;
+			r->hi = m->n;
+			break;
+		case MODERN_ROW_STEP:
+			r->end = MENU_END_STEP;
+			break;
+		default:
+			r->end = MENU_END_TAG;
+			r->tag = "Reset";
+			r->value = 0;
+			break;
+		}
+	}
+}
+
 void build_rows(void)
 {
 	S.nrows = 0;
 	S.ncounts = 0;
+	if (S.host >= 0) {
+		rows_host();
+		return;
+	}
 	switch (S.page) {
+	case CONFIG_ADVANCED:
+		rows_advanced();
+		break;
 	case CONFIG_FILTERS:
 		rows_filters();
 		break;
@@ -999,6 +1077,35 @@ void tap_fx(int arg, int part)
 	mods_config_set(146, (int)(v ^ 1u << bit));
 }
 
+/* Returns enum ConfigTap: a mod's own window opens with the sheet closed. */
+int tap_host(int i, int part)
+{
+	const struct ModernRow *m = &S.host_rows[i];
+	int v = part;
+
+	switch (m->kind) {
+	case MODERN_ROW_SWITCH:
+		v = !m->value;
+		break;
+	case MODERN_ROW_CHOICE:
+		if (part < 0)
+			return CONFIG_STAY;
+		break;
+	case MODERN_ROW_RANGE:
+		if (part < 0)
+			return CONFIG_STAY;
+		v = part ? 1 : -1;
+		break;
+	case MODERN_ROW_STEP:
+		/* the row itself: record from the gamepad */
+		v = part < 0 ? 0 : part ? 1 : -1;
+		break;
+	default:
+		break;
+	}
+	return modern_page_set(S.host, i, v) ? CONFIG_CLOSE : CONFIG_STAY;
+}
+
 /* Returns enum ConfigTap. */
 int tap_row(int i, int part)
 {
@@ -1011,8 +1118,6 @@ int tap_row(int i, int part)
 		S.ask = 0;
 	switch (a->act) {
 	case A_DEF:
-		if (PAGES[S.page].defs[a->arg].kind == D_GAME)
-			return CONFIG_GAME;
 		tap_def(a->arg, part);
 		break;
 	case A_FILTER:
@@ -1040,6 +1145,14 @@ int tap_row(int i, int part)
 	case A_RESET:
 		tap_reset(a->arg, part);
 		break;
+	case A_PAGE:
+		show_page(CONFIG_ADVANCED, a->arg);
+		break;
+	case A_HOST:
+		return tap_host(a->arg, part);
+	case A_CONTROLS:
+		padpage_show();
+		return CONFIG_CLOSE;
 	default:
 		break;
 	}
@@ -1056,6 +1169,7 @@ bool config_ready(void)
 void config_open(int page)
 {
 	S.page = SDL_clamp(page, 0, CONFIG_PAGES - 1);
+	S.adv = -1;
 	S.terms_off = false;
 	menu_list_reset(&S.list);
 	load_page();
@@ -1084,9 +1198,7 @@ void config_frame(void)
 	for (int i = 0; i < p->n && i < MAX_ROWS; ++i) {
 		const Def *d = &p->defs[i];
 
-		S.vals[i] = d->kind == D_HEAD || d->kind == D_GAME ?
-				    0 :
-				    def_value(d);
+		S.vals[i] = d->kind == D_HEAD ? 0 : def_value(d);
 		S.grey[i] = (d->special == SP_STYLE && !S.style_ok) ||
 			    (d->special == SP_CHAR_INFO && S.info < 0);
 	}
@@ -1099,12 +1211,16 @@ void config_frame(void)
 			}
 	if (S.page == CONFIG_EFFECTS)
 		S.fx = mods_config_get(146);
+	if (S.host >= 0)
+		modern_page_frame(S.host);
 	build_rows();
 }
 
 void config_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 		 const char *const *names, const char *const *helps, int npages)
 {
+	static const char *adv[MAX_ADV];
+	const char *help = "";
 	char crumb[64];
 	MenuListView v;
 	bool log = S.page == CONFIG_COLORS || S.page == CONFIG_WINDOWS ||
@@ -1126,6 +1242,25 @@ void config_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 			"The Chat mod draws the log. These apply when it is off." :
 		S.page < npages ? helps[S.page] :
 				  "";
+	if (S.page == CONFIG_ADVANCED && S.adv >= 0) {
+		v.nside = SDL_min(modern_pages(), (int)MAX_ADV);
+		for (int k = 0; k < v.nside; ++k)
+			adv[k] = modern_page_title(k, &help);
+		v.title = modern_page_title(S.adv, &help);
+		snprintf(crumb, sizeof(crumb), "Menu / Config / Advanced / %s",
+			 v.title);
+		v.side_title = "Advanced";
+		v.side = adv;
+		v.side_lit = S.adv;
+		v.note = help;
+	} else if (S.page == CONFIG_GAMEPAD) {
+		v.note = S.host < 0 ?
+				 "This client has no gamepad settings." :
+			 modern_pad_device() ?
+				 "Tap a row, then press the button for it." :
+				 "Connect a gamepad to press its buttons, "
+				 "or pick them with - and +.";
+	}
 	menu_list_draw(&S.list, dl, a, b, pt, &v);
 }
 
@@ -1135,11 +1270,19 @@ int config_pointer(int id, int phase, float x, float y)
 
 	switch (t) {
 	case MENU_TAP_BACK:
-		return CONFIG_BACK;
+		if (S.adv < 0)
+			return CONFIG_BACK;
+		show_page(CONFIG_ADVANCED);
+		config_frame();
+		return CONFIG_STAY;
 	case MENU_TAP_CLOSE:
 		return CONFIG_CLOSE;
 	case MENU_TAP_SIDE:
-		if (i >= 0 && i < CONFIG_PAGES && i != S.page) {
+		if (S.adv >= 0) {
+			if (i >= 0 && i != S.adv)
+				show_page(CONFIG_ADVANCED, i);
+			config_frame();
+		} else if (i >= 0 && i < CONFIG_PAGES && i != S.page) {
 			show_page(i);
 			config_frame();
 		}

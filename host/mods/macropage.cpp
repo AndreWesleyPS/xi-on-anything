@@ -10,7 +10,8 @@
  *
  * In Edit, a tap on a line, or on the name bar, opens the game's input
  * line with that text (lineedit.c). Enter writes it as the game's editor
- * does, Escape leaves it as it was.
+ * does, and so do Done, Back and a tap on another line. Escape leaves it
+ * as it was. Rename goes straight to the name.
  *
  * The keys wait for the game's macro windows to be closed, and are dim
  * until then. "Edit Macro" and "Edit Equip. Set" are pictures in
@@ -46,7 +47,8 @@ enum {
 
 /* The Macro Palette window's rows (windowps:698, 699). */
 const char *const MODES[] = { "Edit Macro", "Edit Equip. Set" };
-const char *const MACRO_KEYS[] = { "Copy", "Paste", "Delete", "Edit" };
+const char *const MACRO_KEYS[] = { "Copy", "Paste", "Delete", "Rename",
+				   "Edit" };
 const char *const LINE_KEYS[] = { "Copy Line", "Paste Line", "Delete Line",
 				  "Done" };
 
@@ -56,7 +58,7 @@ enum { TEXT = 96, HELP = 320 };
 enum { B_SEG = 1, B_SET, B_CELL, B_LINE, B_KEY, B_NAME };
 /* What is being typed: a line, the name, or nothing. */
 enum { TYPE_NONE = -1, TYPE_NAME = MCIO_LINES };
-enum { K_COPY, K_PASTE, K_DELETE, K_EDIT };
+enum { K_COPY, K_PASTE, K_DELETE, K_RENAME, K_EDIT };
 enum { SET_LESS, SET_MORE };
 
 /* points */
@@ -135,51 +137,23 @@ void read_all(void)
 		 S.set + 1);
 }
 
-void stop_typing(void)
-{
-	if (S.typing != TYPE_NONE)
-		le_end();
-	S.typing = TYPE_NONE;
-}
-
-/* Opens the input line with line k's text, or the name's. */
-void start_typing(int k)
-{
-	const struct mcio_macro *m = &S.m[S.sel];
-
-	if (!S.editable || le_active())
-		return;
-	if (le_begin(k == TYPE_NAME ? m->name : m->lines[k],
-		     k == TYPE_NAME ? MCIO_NAME - 1 : MCIO_LINE - 1)) {
-		S.typing = k;
-		snprintf(S.typed, sizeof(S.typed), "%s",
-			 k == TYPE_NAME ? m->name : m->lines[k]);
-	}
-}
-
 /* Writes macro m in the picked slot, then reads back what the game has. */
 void put(const struct mcio_macro *m)
 {
-	if (S.sel >= 0 && mcio_write(S.sel, m))
-		read_all();
+	if (S.sel < 0)
+		return;
+	if (!mcio_write(S.sel, m))
+		fprintf(stderr, "[macro] macro %d was not written\n", S.sel);
+	read_all();
 }
 
-/* Enter writes the typed text in its line or the name; Escape drops it. */
-void poll_typing(void)
+/* Writes t in the line being typed, or the name. */
+void write_typed(const char *t)
 {
 	struct mcio_macro m;
-	char t[MCIO_LINE];
-	int r, k = S.typing;
+	int k = S.typing;
 
-	if (k == TYPE_NONE)
-		return;
-	r = le_poll(t, sizeof(t));
-	if (r == LE_TYPING) {
-		snprintf(S.typed, sizeof(S.typed), "%s", t);
-		return;
-	}
-	S.typing = TYPE_NONE;
-	if (r != LE_DONE || S.sel < 0)
+	if (k == TYPE_NONE || S.sel < 0)
 		return;
 	m = S.m[S.sel];
 	if (k == TYPE_NAME)
@@ -187,6 +161,54 @@ void poll_typing(void)
 	else
 		snprintf(m.lines[k], sizeof(m.lines[k]), "%s", t);
 	put(&m);
+}
+
+/* Keeps what is typed and shuts the input line. */
+void stop_typing(void)
+{
+	if (S.typing != TYPE_NONE) {
+		write_typed(le_text());
+		le_end();
+	}
+	S.typing = TYPE_NONE;
+}
+
+/* Opens the input line with line k's text, or the name's. */
+void start_typing(int k)
+{
+	const struct mcio_macro *m = &S.m[S.sel];
+	const char *t = k == TYPE_NAME ? m->name : m->lines[k];
+	int max = k == TYPE_NAME ? MCIO_NAME - 1 : MCIO_LINE - 1;
+
+	if (!S.editable || S.typing == k)
+		return;
+	if (S.typing != TYPE_NONE) {
+		write_typed(le_text());
+		if (!le_switch(t, max))
+			return;
+	} else if (le_active() || !le_begin(t, max)) {
+		return;
+	}
+	S.typing = k;
+	snprintf(S.typed, sizeof(S.typed), "%s", t);
+}
+
+/* Enter writes the typed text in its line or the name; Escape drops it. */
+void poll_typing(void)
+{
+	char t[MCIO_LINE];
+	int r;
+
+	if (S.typing == TYPE_NONE)
+		return;
+	r = le_poll(t, sizeof(t));
+	if (r == LE_TYPING) {
+		snprintf(S.typed, sizeof(S.typed), "%s", t);
+		return;
+	}
+	if (r == LE_DONE)
+		write_typed(t);
+	S.typing = TYPE_NONE;
 }
 
 /* --- drawing ------------------------------------------------------------- */
@@ -235,7 +257,8 @@ void draw_name(ImDrawList *dl, ImVec2 a, float w)
 
 	key_name(S.sel, key, sizeof(key));
 	utf8(on ? S.typed : S.m[S.sel].name, name, sizeof(name));
-	snprintf(t, sizeof(t), "%s  %s", key, name);
+	snprintf(t, sizeof(t), "%s  %s", key,
+		 name[0] || on ? name : "Tap to name it");
 	dl->AddRectFilled(na, nb,
 			  menu_list_body_pressed(&S.list, B_NAME * 10000, -1) ?
 				  MOD_KEY_BG_DOWN :
@@ -272,13 +295,17 @@ void draw_help(ImDrawList *dl, ImVec2 a, float w)
 
 void draw_grid(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
+	const int ROWS = MCIO_MACROS / 5;
 	float w = b.x - a.x - 2 * P(PAD), cw = (w - 4 * P(GAP)) / 5;
+	/* down to the keys under the grid */
+	float room = b.y - a.y - 2 * P(PAD) - P(KEY_H);
+	float ch = SDL_min(P(CELL_H), room / ROWS - P(GAP));
 	char key[16];
 
 	for (int n = 0; n < MCIO_MACROS; ++n) {
 		ImVec2 ca(a.x + P(PAD) + (float)(n % 5) * (cw + P(GAP)),
-			  a.y + P(PAD) + (float)(n / 5) * (P(CELL_H) + P(GAP)));
-		ImVec2 cb(ca.x + cw, ca.y + P(CELL_H));
+			  a.y + P(PAD) + (float)(n / 5) * (ch + P(GAP)));
+		ImVec2 cb(ca.x + cw, ca.y + ch);
 		int spot = B_CELL * 10000 + n;
 		bool on = n == S.sel;
 
@@ -300,12 +327,14 @@ void draw_grid(ImDrawList *dl, ImVec2 a, ImVec2 b)
 
 void draw_lines(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
-	float w = b.x - a.x - 2 * P(PAD);
+	float w = b.x - a.x - 2 * P(PAD), top = a.y + P(PAD);
+	float end = b.y - P(PAD) - P(KEY_H) - P(GAP), help_y;
+	float lh = SDL_min(P(LINE_H), (end - top) / MCIO_LINES);
 	char t[TEXT], n[4];
 
 	for (int k = 0; k < MCIO_LINES; ++k) {
-		ImVec2 la(a.x + P(PAD), a.y + P(PAD) + (float)k * P(LINE_H));
-		ImVec2 lb(la.x + w, la.y + P(LINE_H) - P(2));
+		ImVec2 la(a.x + P(PAD), top + (float)k * lh);
+		ImVec2 lb(la.x + w, la.y + lh - P(2));
 		int spot = B_LINE * 10000 + k;
 		bool on = k == S.line, typing = k == S.typing;
 
@@ -317,23 +346,22 @@ void draw_lines(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		dl->AddRect(la, lb, on ? WHITE : CELL_EDGE, 0, 0, P(1));
 		snprintf(n, sizeof(n), "%d", k + 1);
 		mod_text(dl, true, P(11),
-			 ImVec2(la.x + P(8),
-				la.y + (P(LINE_H) - text_h(11)) / 2),
+			 ImVec2(la.x + P(8), la.y + (lh - text_h(11)) / 2),
 			 P(20), DIM, n);
 		utf8(typing ? S.typed : S.m[S.sel].lines[k], t, sizeof(t));
 		mod_text(dl, false, P(13),
-			 ImVec2(la.x + P(32),
-				la.y + (P(LINE_H) - text_h(13)) / 2),
+			 ImVec2(la.x + P(32), la.y + (lh - text_h(13)) / 2),
 			 w - P(40), t[0] ? WHITE : GREY, t);
 		menu_list_body_spot(&S.list, spot, -1, la, lb, -1);
 	}
-	/* the game's help for the three line keys */
+	/* the game's help for the three line keys, where there is room */
+	help_y = top + (float)MCIO_LINES * lh + P(PAD);
+	if (help_y + 3 * (text_h(12) + P(4)) > end)
+		return;
 	for (int i = 0; i < 3; ++i)
 		dl->AddText(mod_font(0), P(12),
 			    ImVec2(a.x + P(PAD),
-				   a.y + 2 * P(PAD) +
-					   (float)MCIO_LINES * P(LINE_H) +
-					   (float)i * (text_h(12) + P(4))),
+				   help_y + (float)i * (text_h(12) + P(4))),
 			    DIM, S.help[1 + i], NULL, w);
 }
 
@@ -341,8 +369,10 @@ void draw_keys(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
 	const char *const *t = S.editing ? LINE_KEYS : MACRO_KEYS;
 	float x = a.x + P(PAD), w = b.x - a.x - 2 * P(PAD);
-	float kw = (w - 3 * P(GAP)) / 4, y = b.y - P(PAD) - P(KEY_H);
-	bool on[4];
+	int n = S.editing ? 4 : 5;
+	float kw = (w - (float)(n - 1) * P(GAP)) / (float)n;
+	float y = b.y - P(PAD) - P(KEY_H);
+	bool on[5];
 
 	if (S.editing) {
 		on[0] = S.editable && S.line >= 0;
@@ -354,13 +384,14 @@ void draw_keys(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		on[1] = S.editable && S.sel >= 0 && S.have_clip;
 		on[2] = S.editable && S.sel >= 0;
 		on[3] = S.editable && S.sel >= 0;
+		on[4] = S.editable && S.sel >= 0;
 	}
-	for (int i = 0; i < 4; ++i)
+	for (int i = 0; i < n; ++i)
 		menu_list_body_key(&S.list, dl, B_KEY * 10000 + i, -1,
 				   ImVec2(x + (float)i * (kw + P(GAP)), y),
 				   ImVec2(x + (float)i * (kw + P(GAP)) + kw,
 					  y + P(KEY_H)),
-				   t[i], i == 3 && on[i], !on[i]);
+				   t[i], i == n - 1 && on[i], !on[i]);
 }
 
 void press_key(int k)
@@ -384,6 +415,11 @@ void press_key(int k)
 		case K_DELETE:
 			memset(&m, 0, sizeof(m));
 			put(&m);
+			break;
+		case K_RENAME:
+			S.editing = true;
+			S.line = -1;
+			start_typing(TYPE_NAME);
 			break;
 		case K_EDIT:
 			S.editing = true;

@@ -13,8 +13,8 @@
  * Quests lists the game's 11 areas, named by the start of the game's
  * titles ("San d'Oria" of "San d'Oria: Current Quests"), and the Records
  * of Eminence rows of its Quests window. Those rows open the game's own
- * window: their lists are the game's to show. The figures under the
- * description are the ones the game's Quests window shows.
+ * lists, which the Windows card shows. The figures under the description
+ * are the ones the game's Quests window shows.
  *
  * Key Items lists the owned key items by the game's categories. Picking
  * one shows its description and marks it seen, as Examine's Yes does.
@@ -93,7 +93,7 @@ const int QUEST_TITLES[JIO_QUEST_AREAS][2] = {
 /* The Records of Eminence rows of the game's Quests window. */
 enum { ROE_CURRENT = 100, ROE_LIST, ROE_VANABOUT };
 /* The game's Quests window, main menu page 1 row 2 (hub.cpp). */
-enum { QUESTS_PAGE = 1, QUESTS_ROW = 2 };
+enum { QUESTS_PAGE = 1, QUESTS_ROW = 2, QUESTS_ROE_ROW = 3 };
 
 enum { NSIDE = 48, NLINES = 1024, NITEMS = 1536, NCATS = 16, TEXT = 96 };
 
@@ -697,8 +697,10 @@ int roe_row(int key)
 			s = &S.side[i];
 	if (!s || s->grey)
 		return JOURNAL_STAY;
-	return mods_main_menu_row(QUESTS_PAGE, QUESTS_ROW) ? JOURNAL_CLOSE :
-							     JOURNAL_STAY;
+	if (!mods_main_menu_row(QUESTS_PAGE, QUESTS_ROW))
+		return JOURNAL_STAY;
+	mods_window_pick("quest00", QUESTS_ROE_ROW + key - ROE_CURRENT);
+	return JOURNAL_CLOSE;
 }
 
 } // namespace

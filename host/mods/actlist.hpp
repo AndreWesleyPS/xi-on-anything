@@ -18,8 +18,6 @@ enum ActTap {
 	ACT_BACK,
 	ACT_CLOSE, /* close the sheet */
 	ACT_TRUSTS, /* close the sheet and open the Trust list */
-	/* close the sheet and run the game's row for the list (act_row) */
-	ACT_GAME,
 };
 
 /* The build has the game's checks, and you are in the world. */

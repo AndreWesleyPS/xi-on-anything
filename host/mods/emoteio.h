@@ -45,8 +45,6 @@ int eio_row(int i, struct eio_row *out);
  * the game refuses.
  */
 int eio_perform(int i, int motion);
-/* Opens the game's sort options, as its Option key does. */
-int eio_options(void);
 /* The game's list is open. */
 int eio_shown(void);
 /*

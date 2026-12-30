@@ -11,6 +11,8 @@
  * What the server refuses is dim: Ex items, and items worn, in a bazaar
  * or on a linkshell. Gil steps by 100 and goes out once the taps stop.
  *
+ * An offer to an NPC uses the same screen, with no other side.
+ *
  * XI_MODS_GAME_TRADE=1 keeps the game's trade window. XI_MODS_FAKE_TRADE=1
  * makes the Trade tile open a sample trade with no one: nothing is sent,
  * and a Partner OK key plays the other side.
@@ -201,10 +203,22 @@ int free_slot(void)
 	return 0;
 }
 
-/* Worn, in a bazaar or on a linkshell, or Ex: the server says no. */
+/*
+ * Worn, in a bazaar or on a linkshell, or Ex: the server says no. An NPC
+ * takes Ex items.
+ */
 bool tradeable(const Inv *v)
 {
-	return !v->flags && !(v->r && v->r->flags & NO_TRADE);
+	return !v->flags && (S.t.npc || !(v->r && v->r->flags & NO_TRADE));
+}
+
+/* An offer to an NPC needs an item or gil. */
+bool offered(void)
+{
+	for (int k = 1; k <= SLOTS; ++k)
+		if (!empty(&S.t.mine[k]))
+			return true;
+	return S.t.mine[GIL].count || S.gil_at;
 }
 
 bool can_add(const Inv *v)
@@ -249,6 +263,15 @@ void gil_step(int dir)
 	S.gil_at = SDL_GetTicks();
 }
 
+void gil_send(void)
+{
+	if (!S.gil_at)
+		return;
+	S.gil_at = 0;
+	if (S.gil != S.t.mine[GIL].count)
+		put(0, S.gil, GIL);
+}
+
 /* --- drawing ------------------------------------------------------------- */
 
 void icon(ImDrawList *dl, uint16_t id, ImVec2 a, float size, bool dim)
@@ -285,7 +308,7 @@ void pane(ImDrawList *dl, ImVec2 a, ImVec2 b, bool mine)
 
 	dl->AddRect(a, b, ok ? OK_INK : LINE, 0, 0, P(1));
 	mod_text(dl, true, P(13), ImVec2(x, y), w - P(40), WHITE,
-		 mine ? S.me : S.t.partner);
+		 mine && !S.t.npc ? S.me : S.t.partner);
 	if (ok)
 		menu_list_caps(&S.list, dl, ImVec2(b.x - P(PAD) - P(36), y),
 			       P(36), OK_INK, "OK");
@@ -424,7 +447,7 @@ void footer(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	}
 	menu_list_body_key(&S.list, dl, B_KEY * 1000 + K_OK, -1,
 			   ImVec2(right - P(110), y), ImVec2(right, y + k),
-			   "OK", !ok, ok);
+			   "OK", !ok, ok || (S.t.npc && !offered()));
 	menu_list_body_key(&S.list, dl, B_KEY * 1000 + K_CANCEL, -1,
 			   ImVec2(right - 2 * P(110) - P(GAP), y),
 			   ImVec2(right - P(110) - P(GAP), y + k), "Cancel",
@@ -488,6 +511,8 @@ int tap_key(int k)
 {
 	switch (k) {
 	case K_OK:
+		if (S.t.npc)
+			gil_send();
 		if (S.fake)
 			S.t.state = PRESSED_OK;
 		else
@@ -562,11 +587,8 @@ void trade_frame(void)
 		mods_trade(&S.t);
 	read_inventory();
 	read_me();
-	if (S.gil_at && SDL_GetTicks() - S.gil_at >= GIL_WAIT_MS) {
-		S.gil_at = 0;
-		if (S.gil != S.t.mine[GIL].count)
-			put(0, S.gil, GIL);
-	}
+	if (S.gil_at && SDL_GetTicks() - S.gil_at >= GIL_WAIT_MS)
+		gil_send();
 	/* the item left or changed under the count picker */
 	if (S.pick.index >= 0) {
 		bool there = false;
@@ -598,10 +620,12 @@ void trade_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt)
 	menu_list_draw(&S.list, dl, a, b, pt, &v);
 	a = S.list.body_a;
 	b = S.list.body_b;
-	half = (b.x - a.x - P(GAP)) / 2;
+	half = S.t.npc ? b.x - a.x : (b.x - a.x - P(GAP)) / 2;
 	top = a.y + P(HEAD_H) + 2 * P(SLOT) + P(KEY_H) + 4 * P(PAD) + P(4);
 	pane(dl, a, ImVec2(a.x + half, top), true);
-	pane(dl, ImVec2(a.x + half + P(GAP), a.y), ImVec2(b.x, top), false);
+	if (!S.t.npc)
+		pane(dl, ImVec2(a.x + half + P(GAP), a.y), ImVec2(b.x, top),
+		     false);
 	menu_list_caps(&S.list, dl, ImVec2(a.x + P(PAD), top + P(PAD)), P(200),
 		       DIM, "Inventory");
 	grid(dl, ImVec2(a.x, top + P(PAD) + P(HEAD_H) - P(6)),

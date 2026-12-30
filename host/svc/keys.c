@@ -418,15 +418,22 @@ static void scale_for(int ww, int wh)
 /* A point in window coordinates, in the addons' pixels. */
 static void ui_point(float px, float py, float sx, float sy, float *x, float *y)
 {
-	*x = px * sx, *y = py * sy;
 	float vx = px, vy = py;
-	if (user32_view_point(
-		    &vx,
-		    &vy)) /* iOS safe area: vx, vy become back buffer pixels */
-	{
-		float s = xi_ui_scale();
-		*x = vx / s, *y = vy / s;
-	}
+	uint32_t cw = 0, ch = 0, uw = 0, uh = 0;
+
+	*x = px * sx, *y = py * sy;
+	/*
+	 * A phone's safe area: vx, vy become client pixels. The game can draw
+	 * at another size than the client's.
+	 */
+	if (!user32_view_point(&vx, &vy))
+		return;
+	d3d8_screen_size(&cw, &ch);
+	xi_ui_size(&uw, &uh);
+	if (!cw || !ch || !uw || !uh)
+		return;
+	*x = vx * (float)uw / (float)cw;
+	*y = vy * (float)uh / (float)ch;
 }
 
 static void to_ui(float px, float py, float *x, float *y)

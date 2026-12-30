@@ -82,6 +82,7 @@ struct Spot {
 };
 
 struct St {
+	const char *hidden;
 	bool labels;
 	char title[LABEL], cancel[LABEL], helps[ASC_MAIN_ROWS][LABEL],
 		slot_help[ASC_TYPES][LABEL];
@@ -169,6 +170,7 @@ void frame(void)
 		return;
 	S.wait = READ_EVERY;
 	asc_read(&S.v);
+	mod_hide(S.hidden, S.v.kind ? "fe_main,fp_cat,fp_cat2,fe_equip" : NULL);
 	make_names();
 }
 
@@ -482,7 +484,8 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int up)
 {
-	(void)up;
+	if (!up)
+		mod_hide(S.hidden, NULL);
 	S.held = -1;
 }
 

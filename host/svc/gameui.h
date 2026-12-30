@@ -62,6 +62,22 @@ int gameui_compass_spot(float *left, float *bottom);
  * this draw, and the guest address of the Shift-JIS text.
  */
 void gameui_text_sink(void (*fn)(const char *name, int n, uint32_t text));
+/*
+ * Decides the windows nothing else has an opinion on, after the tests and
+ * the hide list. NULL for none.
+ */
+void gameui_set_rest(int (*fn)(const char *name, uint32_t win));
+/*
+ * Gets each sprite a muted window draws: the window, the sprite, both guest
+ * addresses, where it goes in interface pixels, and its colour. The sprite
+ * is 0 once, before the window's first.
+ */
+void gameui_sprite_sink(void (*fn)(uint32_t win, uint32_t sprite, int x, int y,
+				   uint32_t colour));
+
+/* The same for lines of the chat's font: n bytes of text, or 0 for all. */
+void gameui_line_sink(void (*fn)(uint32_t win, int x, int y, uint32_t text,
+				 int n, uint32_t colour));
 
 /* Reads FFXI_HIDE_WINDOWS and FFXI_WINDOW_NAMES (svc_init). */
 void gameui_init(void);

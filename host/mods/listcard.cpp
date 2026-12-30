@@ -70,6 +70,7 @@ struct Spot {
 };
 
 struct St {
+	const char *hidden;
 	bool labels;
 	char cancel[LABEL], logout[LABEL], shutdown[LABEL], yes[LABEL],
 		no[LABEL];
@@ -153,6 +154,9 @@ void frame(void)
 		return;
 	S.wait = READ_EVERY;
 	list_read(&S.v);
+	mod_hide(S.hidden, S.v.kind == LIST_RANKING ? "ranking" :
+			   S.v.kind == LIST_BANK    ? "bank" :
+						      NULL);
 	if (!S.v.countdown)
 		S.asking = false;
 	if (!S.v.kind)
@@ -349,7 +353,8 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int up)
 {
-	(void)up;
+	if (!up)
+		mod_hide(S.hidden, NULL);
 	S.held = -1;
 }
 
