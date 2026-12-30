@@ -57,6 +57,7 @@
 #include "addons/addons.h"
 #include "svc/game.h"
 #include "svc/packets.h"
+#include "svc/xi.h"
 #include "build.h"
 #include "frametrace.h"
 #include "gfx.h"
@@ -1554,6 +1555,8 @@ void frame_motion(float pos[3], float cam[6])
 	memset(cam, 0, 6 * sizeof(*cam));
 	for (uint32_t i = 0; e && i < 3; ++i)
 		pos[i] = rdf32(e + 4 + 4 * i);
+	if (c && !xi_mapped(c + 0x44, 6 * sizeof(*cam)))
+		c = 0;
 	for (uint32_t i = 0; c && i < 6; ++i)
 		cam[i] = rdf32(c + 0x44 + 4 * i);
 }

@@ -77,22 +77,32 @@ void d3d8_host_effect(int on)
 #endif
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #pragma weak gfx_sky
+#pragma weak gfx_feedback_hold
+#endif
 void d3d8_host_sky(int on)
 {
 	host_sync_worker();
 	UI_FLUSH(D3D8_UB_STATE);
 	PB_FLUSH();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (gfx_sky)
 		gfx_sky(on);
+#else
+	(void)on;
+#endif
 }
 
-#pragma weak gfx_feedback_hold
 void d3d8_host_scene_hold(int on)
 {
 	host_sync_worker();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (gfx_feedback_hold)
 		gfx_feedback_hold(on);
+#else
+	(void)on;
+#endif
 }
 
 int d3d8_host_plain_cube(uint32_t iface)

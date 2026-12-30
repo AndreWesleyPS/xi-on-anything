@@ -376,6 +376,7 @@ static void trace_miss(const char *api, const char *path)
 		fprintf(stderr, "[trace] %s failed: %s\n", api, path);
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 static struct {
 	char path[96];
 	uint64_t size;
@@ -440,6 +441,7 @@ int k32_last_big_file(char *path, size_t n, uint64_t *size, uint64_t *ms)
 	*size = g_big_file.size;
 	return 1;
 }
+#endif
 
 #ifdef FFXI_WII
 #pragma weak xi_load_file /* the tests have no loading screen */
@@ -585,8 +587,10 @@ static void sh_CreateFileA(Guest *g)
 		trace_miss("CreateFileA", ARGS(0));
 		RET(INVALID_HANDLE, 7);
 	}
+#if defined(FFXI_WII) || defined(XI_WII_GAME_TEST)
 	if (!(flags & PLAT_WRITE))
 		note_big_file(host, f);
+#endif
 #if defined(__SWITCH__)
 	if (keep)
 		dat_keep(f, host);
