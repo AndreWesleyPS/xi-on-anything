@@ -1136,7 +1136,7 @@ function openAddInstall(after, back) {
   const draw = () => {
     const hasSe = !!seInstall() || !!gameJob;
     const choices = [
-      ...(hasSe ? [] : [["squareenix", "Square Enix", `The game as Square Enix ships it (${gameDefs ? gb(gameDefs.download_bytes) : "7.7 GB"} to download), kept up to date: for the official servers and most private ones`]]),
+      ...(hasSe ? [] : [["squareenix", "Square Enix", `The game as Square Enix ships it (${gameDefs ? gb(gameDefs.download_bytes) : "6.8 GB"} to download), kept up to date: for the official servers and most private ones`]]),
       ["horizon", "HorizonXI", `HorizonXI's own client and updates, downloaded by torrent (a 9.4 GB download, about 26 GB free while it installs). Use Wi-Fi.`],
       ["cexi", "CatsEyeXI", "CatsEyeXI's own client and its DATs, from its launcher's files (a large download). Use Wi-Fi."],
       ["mirror", "A mirror", "A private server's client from a web address: a .zip, .tar or .tar.gz of the game's folder, or a folder of it served as a listing"],
@@ -1156,7 +1156,7 @@ function openAddInstall(after, back) {
         ? `<label class="field"><span>Web address</span><input name="url" class="mono" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://example.com/client.zip" value="${esc(url)}"></label>
            <p class="note">The server's website gives it. A server that answers ranges lets a .zip carry on where it stopped; a listing always does.</p>`
         : ""}
-      ${from === "squareenix" ? `<p class="note">Needs ${gameDefs ? gb(gameDefs.needed_bytes) : "about 16 GB"} free${gameDefs?.free_bytes != null ? ` · ${gb(gameDefs.free_bytes)} free now` : ""}. Use Wi-Fi.</p>` : ""}
+      ${from === "squareenix" ? `<p class="note">Needs ${gameDefs ? gb(gameDefs.needed_bytes) : "about 18 GB"} free${gameDefs?.free_bytes != null ? ` · ${gb(gameDefs.free_bytes)} free now` : ""}. Use Wi-Fi.</p>` : ""}
       <div class="sheet-actions">${
         from === "squareenix"
           ? '<button class="primary" data-act="go">Download from Square Enix</button><button class="secondary" data-act="installer">Use installer files I have</button>'
@@ -1173,7 +1173,7 @@ function openAddInstall(after, back) {
     $('[data-act="cancel"]', body)?.addEventListener("click", closeSheet);
     $('[data-act="back"]', body)?.addEventListener("click", back);
     $('[data-act="installer"]', body)?.addEventListener("click", () =>
-      askFolder("Installer files", "The folder holding FFXIFullSetup_US.part1.exe and its parts.", gameDefs?.download_dir || "", (dir) => {
+      askFolder("Installer files", "The folder holding FFXI_US.p01 or FFXIFullSetup_US.part1.exe, and its parts.", gameDefs?.download_dir || "", (dir) => {
         installGame(dir);
         after ? after(null) : showTab("game");
       }, () => openAddInstall(after, back))
