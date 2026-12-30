@@ -210,7 +210,8 @@ kept.
 - **Game is on**: the SD card or a USB drive. The drive can be plugged in with the menu open.
   The game waits up to 10 s for the drive, then goes back to the launcher.
 - **Game folder**: the folder on it, `sd:/xi/FINAL FANTASY XI` by default.
-- **Check for updates** fetches HorizonXI's game updates on the console (below).
+- **Check for updates** looks for HorizonXI's game updates. Installing them on the console does not
+  work yet. Update from a PC (below).
 - **Exit** goes back to the loader.
 
 The launcher starts the game itself, the way the loader does: it reads the DOL into MEM2, checks every
@@ -222,7 +223,7 @@ BitTorrent client (`platforms/wii/update`): it reads the update list over HTTPS,
 peers, checks every piece and applies the files one by one. A cut download or install resumes on the
 next run. The installed version is read from `version.json` in or beside the game folder. Applying an
 update writes to the card, so it asks first. `FFXI_WII_UPDATE=check|apply` runs the updater with no
-menu.
+menu. **This does not work yet:** on a real Wii the downloads stall while connecting to peers.
 
 **Updating from a PC.** Update the PC with HorizonXI's launcher, put the card in the PC and run
 `tools/update_wii_game.sh <card>` (Linux) or `tools\update_wii_game.bat F:\` (Windows). It applies
@@ -613,8 +614,8 @@ With a Nunchuk, hold Z to give every control except the D-pad and HOME a second 
 | D-pad | Menu directions | Menu directions |
 | HOME, held 1 s | Back to the loader | Back to the loader |
 
-A USB keyboard works as on the PC, for chat, macros and menus. Plug it in at any time. The layout is
-US English. Without one, type with the game's soft keyboard. `FFXI_WII_KBD=0` turns USB keyboards
+USB keyboards are supported for chat, macros and menus, but not tested on a real Wii yet. Plug one
+in at any time. The layout is US English. Without one, type with the game's soft keyboard. `FFXI_WII_KBD=0` turns USB keyboards
 off, and `FFXI_WII_PAD=0` the controllers.
 
 Push the stick lightly to walk, or further to run.
@@ -715,7 +716,9 @@ Other useful switches: `FFXI_WII_GFX=0` (draw nothing), `FFXI_WII_WIDESCREEN=0|1
 - **Memory is tight.** In big crowds MEM2 can run low. Some character meshes then fall back to the
   game's own, slower skinning.
 - **No GameCube pad.**
-- **USB keyboards** have the US layout only. The launcher does not use them.
+- **Updating in the launcher does not work yet.** Use `tools/update_wii_game.sh` or `.bat` on a PC.
+- **USB keyboards are not tested on a real Wii.** They have the US layout only, and the launcher does
+  not use them.
 - **IOS quirks.** A blocking socket call stalls every thread, and an SD write can stall for a long
   time on a tired card. The way out is bounded at every step and a watchdog finishes it. If the game
   hangs while exiting, set `FFXI_WII_EXIT_MARKS=1`. A row of numbered squares on the TV then shows how
