@@ -1,6 +1,7 @@
 /*
  * The interface's sheets, drawn at eight times their size. A sheet is known
  * by the hash of the game's image, the same for every client that has it.
+ * Servers may ship their own art for a sheet, so one can have more hashes.
  * Each new drawing keeps the sheet's layout, as the game cuts its pieces out
  * by place. A sheet without a drawing of ours is the game's own, enlarged.
  */
@@ -35,6 +36,12 @@ static const struct {
 	{ 0x0412b1903c7ea38a, SHEET_LABEL }, /* and SHEET_NAME */
 	{ 0x5aa6bcef1f3cd21c, SHEET_TITLE },
 	{ 0x2714e26d683285ac, SHEET_KEY },
+	/* HorizonXI's own, laid out as the game's */
+	{ 0xfb863c5d784c8099, SHEET_BUTTON },
+	{ 0x46984bb3874ab647, SHEET_GAUGE },
+	{ 0x4f94ffea5eaee6db, SHEET_ARROW },
+	{ 0xc4ca59167c9dbe1b, SHEET_CHAT },
+	{ 0x3b1475b34125bce3, SHEET_LABEL },
 	/* the eight window types */
 	{ 0x1ad52cd341fd7325, SHEET_PANEL },
 	{ 0xf629e20cd0483158, SHEET_PANEL },
