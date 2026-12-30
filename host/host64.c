@@ -289,7 +289,9 @@ static int json_mods(char *buf, int cap)
  * it loads the game's library and calls this. Returns the length, or -1 if
  * buf is too small.
  */
+#ifndef _MSC_VER
 __attribute__((visibility("default"))) int xi_mods_json(char *buf, int cap);
+#endif
 int xi_mods_json(char *buf, int cap)
 {
 	static const char head[] = "{\"mods\": [", tail[] = "\n]}";
