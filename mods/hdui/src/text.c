@@ -476,6 +476,21 @@ static int same_line(const struct line *l, const struct row *r,
 	return near;
 }
 
+/* Whether every font is there. Without one, the game's own text stays. */
+static int fonts_ready(void)
+{
+	static const struct face *const all[] = { &CHAT, &TITLE, &LABEL,
+						  &NAME, &KEY,	 &BUTTON };
+	static int ready = -1;
+
+	if (ready < 0) {
+		ready = 1;
+		for (size_t i = 0; i < ARRAY_SIZE(all); ++i)
+			ready &= skin_font(all[i]->file) >= 0;
+	}
+	return ready;
+}
+
 int text_quad(enum sheet s, const struct d3d8_skin_quad *q)
 {
 	struct line *l = &g_line;
@@ -484,6 +499,8 @@ int text_quad(enum sheet s, const struct d3d8_skin_quad *q)
 	struct ink k = { ' ' };
 	float kx, ky, base;
 
+	if (!fonts_ready())
+		return 0;
 	k.left = k.x0 = k.x1 = (q->x[0] + 0.5f) * q->sx;
 	k.right = (q->x[1] + 0.5f) * q->sx;
 	/* The first cell of the chat and menu fonts is a space. */

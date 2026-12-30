@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../runtime/runtime.h"
 #include "../ui/vicons.h"
 #include "undo.h"
 
@@ -103,8 +104,10 @@ int skin_font(const char *file)
 		return -1;
 	snprintf(path, sizeof(path), "%s/%s", g_fonts_dir, file);
 	f->data = read_file(path);
-	if (!f->data)
+	if (!f->data) {
+		rt_log("[mods] no font %s\n", path);
 		return -1;
+	}
 	if (!stbtt_InitFont(&f->info, f->data, 0) ||
 	    !stbtt_GetCodepointBox(&f->info, 'H', NULL, NULL, NULL, &y1)) {
 		free(f->data);

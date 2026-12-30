@@ -1000,6 +1000,10 @@ def app(game, a):
     shutil.copy(os.path.join(ROOT, 'platforms', 'macos', 'icon.icns'), res)
     shutil.copy(os.path.join(ROOT, 'build', 'runtime.json'), res)  # the launcher's rebuild check
     shutil.copytree(os.path.join(ROOT, 'assets', 'textures'), os.path.join(res, 'textures'))  # bundled hi-res packs
+    os.makedirs(os.path.join(res, 'fonts'))
+    for font in buildinfo.GAME_FONTS:
+        shutil.copy(os.path.join(buildinfo.FONTS, font),
+                    os.path.join(res, 'fonts'))
     keys = {'FFXIGameFolder': game}
     if a.server:
         keys['FFXIServer'] = a.server

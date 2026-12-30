@@ -20,6 +20,11 @@ BUILDS = os.path.join(METADIR, 'builds.json')
 FEATURES = os.path.join(METADIR, 'features.json')
 CHOSEN = os.path.join(ROOT, 'generated', 'build.json')
 RUNTIME = os.path.join(ROOT, 'runtime.json')
+FONTS = os.path.join(ROOT, 'assets', 'fonts')
+# what mods/hdui sets its text in, which host64 looks for in fonts/ beside it
+GAME_FONTS = ('Arvo-BoldItalic.ttf', 'Inter-Bold.ttf',
+              'XIOAButton-SemiBoldItalic.ttf', 'XIOALabel-BoldItalic.ttf',
+              'LICENSE.arvo.txt', 'LICENSE.inter.txt')
 
 
 def sha256(path):
