@@ -35,6 +35,7 @@
 
 #include "bluio.h"
 #include "eqsets.h"
+#include "gearpage.h"
 #include "../svc/game.h"
 #include "host.h"
 #include "macros.h"
@@ -212,6 +213,7 @@ enum Kind {
 	K_SET,
 	K_SAVE,
 	K_JOB,
+	K_RULES, /* the gear rules' sheet (gearpage.cpp) */
 };
 
 enum Area { A_NONE, A_LIST, A_SETS };
@@ -1133,10 +1135,20 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 			 ImVec2(gx + text_w(true, P(15), buf) + P(16),
 				top + P(1)),
 			 gw - text_w(true, P(15), buf) - P(110), SOFT, S.msg);
-	if (S.job_key) {
+	if (S.job_key || gear_page_ready()) {
+		float end = gx + gw;
+
 		foot -= P(42);
-		key(dl, K_JOB, 0, ImVec2(gx, foot + P(8)),
-		    ImVec2(gx + gw, h - m), S.job_label, false, false, 13);
+		if (gear_page_ready()) {
+			float left = S.job_key ? gx + (gw + P(8)) / 2 : gx;
+
+			key(dl, K_RULES, 0, ImVec2(left, foot + P(8)),
+			    ImVec2(end, h - m), "Gear Rules", false, false, 13);
+			end = left - P(8);
+		}
+		if (S.job_key)
+			key(dl, K_JOB, 0, ImVec2(gx, foot + P(8)),
+			    ImVec2(end, h - m), S.job_label, false, false, 13);
 	}
 	draw_slots(dl, ImVec2(gx, top + P(HEAD_H)), ImVec2(gx + gw, foot));
 	draw_middle(dl, ImVec2(lx, top), ImVec2(lx + lw, h - m));
@@ -1300,6 +1312,10 @@ void tap(const Spot *s)
 	case K_JOB:
 		/* the game's own checks and refusal message apply */
 		if (S.job_key == JOB_PUP ? pup_open() : blu_open())
+			S.open = false;
+		break;
+	case K_RULES:
+		if (gear_page_open(1))
 			S.open = false;
 		break;
 	case K_SAVE:

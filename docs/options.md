@@ -208,6 +208,10 @@ What mods draw over the game. The page is listed only while a mod with rows on i
 |---|---|
 | [Minimap] Minimap, Direction, Markers, Standing Still | On / North Up / All / Show; the `minimap` mod, mods.cfg `[minimap] shown`, `turn`, `dots`, `fade`. The wheel zooms the map, Shift+drag moves it, Shift+wheel sizes it. Chat: `/minimap`, and `/minimap zoom\|size\|opacity [n]`, `reset` |
 | [TParty] Party TP, Target HP % | On / On; the `tparty` mod, mods.cfg `[tparty]` |
+| Gear Rules keys: a key per mode, the weapon lock, and Gear | On; Equipment › Gear Rules › Modes, or drag them; mods.cfg `[gear] keys`, `keys_x`, `keys_y` |
+| Gear Rules, seeing why | Equipment › Gear Rules › Try it: pick an action, and see what each slot would wear and which rules fit |
+| Gear Rules, the game's 200 sets | Equipment › Gear Rules › Sets › Import |
+| Gear Rules commands, for macros | `/gear mode <name> [value\|next\|back]`, `/gear lock\|unlock\|flip <slot\|weapons\|all>`, `/gear wear <set>`, `/gear on\|off\|flip`, `/gear reload`; quote names with spaces |
 
 ### Gamepad
 
@@ -324,6 +328,7 @@ Not for players.
 | GPU validation | `FFXI_VK_VALIDATION`, `FFXI_D3D12_DEBUG` |
 | World | `FFXI_LODLOG`, `FFXI_WATERLOG`, `FFXI_PRIMELOG` |
 | Files / net | `FFXI_DATS_TRACE`, `FFXI_NET_TRACE` |
+| Gear Rules | `FFXI_GEAR_TRACE`: log each piece of gear that is sent |
 | Recompiler | `FFXI_RECOMP_TRACE`, `FFXI_RECOMP_MISSING` |
 | Profiling | `FFXI_PROFILE`, `FFXI_SAMPLE`, `FFXI_GPU_TIMES` |
 | Frame trace | `/frametrace [seconds] [gpu]`, `FFXI_FRAMETRACE=<seconds>`, `FFXI_FRAMETRACE_GPU=1`. One CSV row a frame: the frame's parts, the CPU's time by part (`cpu_*_ms`, adding up to the frame), counters, and the GPU's time (`gpu_ms`; by pass with `gpu`, and the sun's zone layer by cascade in `sh_ms0`-`sh_ms3`; on Metal its vertex stage, the gap before its pixels start, and its pixels in `gpu_shadow_verts_ms`, `gpu_shadow_gap_ms` and `gpu_shadow_pixels_ms`). `amb_step`: the largest change of an ambient or sun colour channel since the last frame, 0-1. `ao_ran`: scene AO was made this frame; `ao_bound`: the zone's draw used it (1 or 0, empty when not drawn). A summary goes to the log and `frametrace-<time>-summary.txt`. Report: `tools/debug/frametrace_report.py` (`--compare` for two runs) |

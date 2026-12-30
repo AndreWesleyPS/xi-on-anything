@@ -4,15 +4,17 @@
 
 #include <SDL3/SDL.h>
 
+#include "lineedit.h"
 #include "mods.h"
 #include "../svc/config.h"
 #include "../svc/life.h"
 
 /* The main menu is last: its sheet takes taps over every other mod's keys. */
 static const struct mod *const MODS[] = {
-	&MOD_ACTIONS, &MOD_CHAT, &MOD_PARTY, &MOD_TARGET,  &MOD_TRUSTS,
-	&MOD_EQUIP,   &MOD_BLU,	 &MOD_PUP,   &MOD_MONSTER, &MOD_ASCEND,
-	&MOD_YESNO,   &MOD_ROWS, &MOD_LISTS, &MOD_RACES,   &MOD_HUB,
+	&MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY, &MOD_TARGET,
+	&MOD_TRUSTS,  &MOD_EQUIP,  &MOD_BLU,   &MOD_PUP,
+	&MOD_MONSTER, &MOD_ASCEND, &MOD_YESNO, &MOD_ROWS,
+	&MOD_LISTS,   &MOD_RACES,  &MOD_GEAR,  &MOD_HUB,
 };
 enum {
 	NMODS = SDL_arraysize(MODS),
@@ -140,6 +142,7 @@ void mods_frame(void)
 	struct queued q[QUEUE];
 	int n = 0;
 
+	le_frame();
 	/* each mod closes its own sheet when it no longer holds it */
 	if (SDL_SetAtomicInt(&g_escape, 0))
 		mods_sheet_release(g_sheet);

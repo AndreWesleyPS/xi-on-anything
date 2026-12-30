@@ -26,6 +26,10 @@
         group clock on Linux
   python3 tools/build_posix.py giltest                   gil counter input
         (host/gil_input.h), without the game (tests/host/gil_input_test.c)
+  python3 tools/build_posix.py geartest                  gear rules and
+        their files (host/mods/gear*.c), and packets sent beside others
+        (host/svc/packets.c), without the game (tests/host/gear_test.c,
+        tests/svc/packets_test.c)
   python3 tools/build_posix.py datuitest --game <folder>  the game's UI art read from its DATs (host/ui/datui.c):
         parse checks, and renders in build/datui/ (tests/host/datui_test.c)
   python3 tools/build_posix.py app --game <folder> [--server name] [--resolution WxH]
@@ -815,6 +819,26 @@ def giltest():
     run(['build/gil_input_test'])
 
 
+def geartest():
+    """Test the gear rules and their files without the game."""
+    out = os.path.join(ROOT, 'build', 'gear_test')
+    os.makedirs(out, exist_ok=True)
+    run(CC + CFLAGS + ['-Wall', '-o', 'build/gear_test/gear_test',
+                       'tests/host/gear_test.c', 'host/mods/gearrules.c',
+                       'host/mods/gearfile.c', 'host/mods/geartext.c',
+                       'host/mods/gearwear.c', 'host/mods/gearcmd.c',
+                       'runtime/portable/plat_posix.c', '-lm', '-lpthread'])
+    run(['build/gear_test/gear_test', 'build/gear_test'])
+    # a game build with no hooks, found before generated/build.h
+    stub = os.path.join(out, 'build.h')
+    with open(stub, 'w', encoding='utf-8') as f:
+        f.write('#define FFXI_BUILD "test"\n')
+    run(CC + ['-I', out] + CFLAGS + ['-I', 'host', '-o',
+                                     'build/gear_test/packets_test',
+                                     'tests/svc/packets_test.c'])
+    run(['build/gear_test/packets_test'])
+
+
 DESKTOP_ID = 'xi-on-anything'  # host64's app id on Linux (host64.c XI_APP_ID)
 DESKTOP_MARK = 'X-XI-Source-Build=true'  # an entry this wrote, not the launcher's (install.sh)
 
@@ -1012,7 +1036,8 @@ def main():
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
         'hookstest',
-        'grasstest', 'pacetest', 'svctest', 'giltest', 'datuitest', 'app',
+        'grasstest', 'pacetest', 'svctest', 'giltest', 'geartest',
+        'datuitest', 'app',
         'kit',
         'desktop', 'host64-headless', 'host64-headless-vk'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
@@ -1057,6 +1082,8 @@ def main():
         return svctest()
     if args.target == 'giltest':
         return giltest()
+    if args.target == 'geartest':
+        return geartest()
     if args.target == 'kit':
         return kit(args.out)
     game = os.path.abspath(args.game)

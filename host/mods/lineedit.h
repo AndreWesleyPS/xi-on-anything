@@ -37,8 +37,8 @@ int le_begin(const char *text, int max);
  */
 int le_poll(char *out, size_t n);
 /*
- * Stops taking the line and shuts the input line with Escape. Call
- * le_frame every frame, which lets the key go.
+ * Stops taking the line and shuts the input line with Escape. mods_frame
+ * calls le_frame every frame, which lets the key go.
  */
 void le_end(void);
 void le_frame(void);

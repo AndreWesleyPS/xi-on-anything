@@ -74,11 +74,12 @@ int mods_blocks(int block);
  * moncard.cpp (Monstrosity's windows), ascendcard.cpp (Trust Ascension),
  * rows.cpp (the game's small row menus), listcard.cpp (the game's lists
  * with no menu, the log out countdown), chococard.cpp (chocobo race
- * panels), hub.cpp (the main menu).
+ * panels), gear.c (gear rules, and gearpage.cpp their sheet), hub.cpp
+ * (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
 	MOD_TRUSTS, MOD_EQUIP, MOD_BLU, MOD_PUP, MOD_MONSTER, MOD_ASCEND,
-	MOD_YESNO, MOD_ROWS, MOD_LISTS, MOD_RACES, MOD_HUB;
+	MOD_YESNO, MOD_ROWS, MOD_LISTS, MOD_RACES, MOD_GEAR, MOD_HUB;
 
 /* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
 void mods_init(void);

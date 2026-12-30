@@ -544,17 +544,22 @@ int area_at(const MenuList *l, float x, float y)
 
 } // namespace
 
+void menu_list_begin(MenuList *l, float pt)
+{
+	l->pt = pt;
+	l->nspots = 0;
+	for (int k = 0; k < MENU_AREAS; ++k)
+		l->area_a[k] = l->area_b[k] = ImVec2(0, 0);
+}
+
 void menu_list_draw(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 		    const MenuListView *v)
 {
 	float hy = a.y + P(l, HEAD_H), by = hy + P(l, GAP);
 	float sw = v->nside ? SDL_min(P(l, SIDE_W), (b.x - a.x) * 0.3f) : 0;
 
-	l->pt = pt;
-	l->nspots = 0;
 	/* a body sets its own areas as it draws */
-	for (int k = 0; k < MENU_AREAS; ++k)
-		l->area_a[k] = l->area_b[k] = ImVec2(0, 0);
+	menu_list_begin(l, pt);
 	key(l, dl, MENU_TAP_BACK, a, ImVec2(a.x + P(l, BACK_W), hy), "Back",
 	    true);
 	key(l, dl, MENU_TAP_CLOSE, ImVec2(b.x - P(l, CLOSE_W), a.y),

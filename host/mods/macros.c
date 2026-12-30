@@ -19,6 +19,8 @@
 
 #include "macros.h"
 #include "plat.h"
+#include "vfs.h"
+#include "../svc/game.h"
 #include "../svc/xi.h"
 
 enum {
@@ -30,20 +32,39 @@ enum {
 };
 
 static char g_user[1100]; /* USER/<id>/, "" until found */
+static uint32_t g_user_id; /* the character it was found for, 0 for none */
+
+static uint32_t own_id(void)
+{
+	uint32_t me = xi_game_party_member(0);
+
+	return me ? xi_game_rd32(me + 0x18) : 0;
+}
 
 /*
- * The character's folder: the one under USER whose macros changed last.
- * The game writes them there as the player edits them.
+ * The character's folder, named by the id in hexadecimal. Before login it
+ * is the one whose macros changed last.
  */
-static int find_user(void)
+static int find_user(uint32_t id)
 {
-	char root[1100], path[1200];
+	char root[1024], path[1200];
 	uint64_t best = 0;
 	const char *e;
 	PlatDir *d;
 	PlatStat st;
 
-	snprintf(root, sizeof(root), "%sUSER", xi_game_dir());
+	g_user[0] = 0;
+	g_user_id = id;
+	/* the folder may not be in the install (--user-dir) */
+	if (!vfs_host_path("USER", root, sizeof(root)))
+		snprintf(root, sizeof(root), "%sUSER", xi_game_dir());
+	if (id) {
+		snprintf(path, sizeof(path), "%s/%x", root, id);
+		if (plat_stat(path, &st) && st.is_dir) {
+			snprintf(g_user, sizeof(g_user), "%s/", path);
+			return 1;
+		}
+	}
 	d = plat_dir_open(root);
 	if (!d)
 		return 0;
@@ -60,8 +81,10 @@ static int find_user(void)
 
 const char *macros_user_dir(void)
 {
-	if (!g_user[0])
-		find_user();
+	uint32_t id = own_id();
+
+	if (!g_user[0] || (id && id != g_user_id))
+		find_user(id);
 	return g_user;
 }
 
@@ -78,17 +101,18 @@ int macros_load(int book, int set, struct macro_set *out)
 {
 	static uint8_t buf[FILE_SIZE];
 	int n = book * 10 + set;
+	const char *user = macros_user_dir();
 	char path[1200];
 	PlatFile *f;
 	int64_t got;
 
 	memset(out, 0, sizeof(*out));
-	if (!g_user[0] && !find_user())
+	if (!user[0])
 		return 0;
 	if (n)
-		snprintf(path, sizeof(path), "%smcr%d.dat", g_user, n);
+		snprintf(path, sizeof(path), "%smcr%d.dat", user, n);
 	else
-		snprintf(path, sizeof(path), "%smcr.dat", g_user);
+		snprintf(path, sizeof(path), "%smcr.dat", user);
 	f = plat_file_open(path, PLAT_READ);
 	if (!f)
 		return 0;
