@@ -791,6 +791,10 @@ def uwp_lib(env):
 
 def gfxtest(env):
     """The back end alone (gfx_test), then the D3D8 front end on it through its COM thunks (d3d8_test)."""
+    global BUILD  # pylint: disable=global-statement
+    if BUILD is None:
+        BUILD = buildinfo.newest()
+    write_build_h()
     sdl_inc, sdl_lib = sdl3()
     rt_shaders(env)
     sources = GFX_SOURCES + ['runtime\\portable\\recfile.c',
