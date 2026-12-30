@@ -117,7 +117,7 @@ void button_end(void)
 	if (!s)
 		return;
 	a = a >= 0x80 ? 255 : a * 2;
-	hold(s, &g_btn.at, x, y, a << 24 | RGB);
+	hold(s, &g_btn.at, x, y, a << 24 | RGB, D3D8_SKIN_OVER);
 	g_last[0] = x;
 	g_last[1] = y;
 	g_last[2] = roundf(g_btn.x1);

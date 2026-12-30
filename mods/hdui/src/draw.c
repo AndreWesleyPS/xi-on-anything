@@ -136,13 +136,13 @@ void hold_plain(const struct sprite *s, const struct place *at,
 }
 
 void hold(const struct sprite *s, const struct place *at, float x, float y,
-	  uint32_t argb)
+	  uint32_t argb, enum d3d8_skin_blend blend)
 {
 	struct box b = { x + (float)s->left, y + (float)s->top, 0, 0 };
 
 	b.x1 = b.x0 + (float)s->w;
 	b.y1 = b.y0 + (float)s->h;
-	hold_plain(s, at, &b, argb, D3D8_SKIN_OVER);
+	hold_plain(s, at, &b, argb, blend);
 }
 
 struct box quad_box(const struct d3d8_skin_quad *q)

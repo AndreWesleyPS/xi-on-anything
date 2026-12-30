@@ -31,7 +31,7 @@ struct place {
  * something else.
  */
 void hold(const struct sprite *s, const struct place *at, float x, float y,
-	  uint32_t argb);
+	  uint32_t argb, enum d3d8_skin_blend blend);
 /* A box in pixels. */
 struct box {
 	float x0, y0, x1, y1;

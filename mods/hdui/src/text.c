@@ -46,6 +46,7 @@ static struct line {
 	enum sheet sheet;
 	uint32_t color;
 	struct place at;
+	enum d3d8_skin_blend blend;
 	unsigned int from; /* what of it is held, once set */
 	unsigned int to;
 } g_line, g_prev;
@@ -223,8 +224,25 @@ static int is_shadow(const struct line *p, const struct line *l)
 	return 1;
 }
 
+/* The run set last: where the game ended it, and where it ends here. */
+static struct last {
+	float x1, end, y, base, cap;
+} g_last, g_before; /* and the one from before the last line */
+
+/* Whether u is a number right after the last run, such as the 1 of Ring 1. */
+static int follows(const struct line *l, const struct run *u)
+{
+	const float gap = u->x0 - g_last.x1, cap = g_last.cap;
+
+	return cap > 0 && u->ch[0] >= '0' && u->ch[0] <= '9' && is_number(u) &&
+	       fabsf(l->base - g_last.base) < cap * 0.5f && gap > cap * -0.3f &&
+	       gap < cap * 1.2f;
+}
+
 static void set_run(const struct line *l, const struct run *u)
 {
+	/* Faint text the game adds as light. A rim would only darken it. */
+	const int light = l->blend == D3D8_SKIN_ADD && l->color >> 24 < 0xc0;
 	float adv[2 * MAX_LINE], wide = 0, track = 0, middle = 0;
 	const struct face *f = face(l, u, &middle);
 	const int font = skin_font(f->file);
@@ -261,9 +279,21 @@ static void set_run(const struct line *l, const struct run *u)
 	y = still ? roundf(y) : y;
 	if ((f == &BUTTON || f == &KEY) && (color & 0xffffffu) == GAME_GOLD)
 		color = (color & 0xff000000u) | GOLD;
+	if (light) /* the letters of the game's own art are a dim grey */
+		color = (color >> 24) * 5 / 8 << 24 | (color & 0xffffffu);
+	if (follows(l, u)) {
+		x = g_last.end +
+		    fminf(fmaxf(u->x0 - g_last.x1, 0.3f * cap), 0.6f * cap);
+		y = g_last.y;
+	}
+	g_last.x1 = u->x1;
+	g_last.end = x + wide;
+	g_last.y = y;
+	g_last.base = l->base;
+	g_last.cap = l->cap;
 	if (rim > 0 && rim < 1.25f)
 		rim = 1.25f;
-	for (int pass = rim > 0 ? 0 : 1; pass < 2; ++pass) {
+	for (int pass = rim > 0 && !light ? 0 : 1; pass < 2; ++pass) {
 		uint32_t c = pass ? color : color & 0xff000000u;
 		float at = x;
 
@@ -275,8 +305,8 @@ static void set_run(const struct line *l, const struct run *u)
 						       pass ? 0 : rim);
 
 			if (s)
-				hold(s, &l->at, still ? floorf(left) : at, y,
-				     c);
+				hold(s, &l->at, still ? floorf(left) : at, y, c,
+				     light ? D3D8_SKIN_ADD : D3D8_SKIN_OVER);
 			at += adv[i] + track;
 		}
 	}
@@ -359,6 +389,7 @@ static void set_line(const struct line *l)
 void text_forget(void)
 {
 	g_prev.n = 0;
+	g_last.cap = g_before.cap = 0;
 	g_prev.from = g_prev.to = 0;
 }
 
@@ -369,8 +400,11 @@ void text_end(void)
 	if (!l->n)
 		return;
 	qsort(l->ink, (size_t)l->n, sizeof(l->ink[0]), by_place);
-	if (is_shadow(&g_prev, l) && g_prev.to <= held())
+	if (is_shadow(&g_prev, l) && g_prev.to <= held()) {
 		hold_cut(g_prev.from, g_prev.to);
+		g_last = g_before;
+	}
+	g_before = g_last;
 	l->from = held();
 	set_line(l);
 	l->to = held();
@@ -450,6 +484,7 @@ int text_quad(enum sheet s, const struct d3d8_skin_quad *q)
 		l->cap = r->cap * ky;
 		l->sheet = r->sheet;
 		l->color = q->color;
+		l->blend = q->blend;
 		l->at = (struct place){ q->sx, q->sy, q->z, q->rhw };
 	} else if (only_marks(l) && !is_mark(k.ch)) {
 		l->sheet = r->sheet;
