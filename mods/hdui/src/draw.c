@@ -120,7 +120,9 @@ void hold_box(const struct sprite *s, const struct place *at,
 		q->y[i] = (d ? b->y1 : b->y0) / at->sy - 0.5f;
 		q->u[i] = (float)(s->x + r * s->w) + (r ? -du : du);
 		q->v[i] = (float)(s->y + d * s->h) + (d ? -dv : dv);
-		q->argb[i] = ready(argb[i], blend);
+		q->argb[i] = i && argb[i] == argb[i - 1] ?
+				     q->argb[i - 1] :
+				     ready(argb[i], blend);
 	}
 	q->blend = blend;
 	q->z = at->z;

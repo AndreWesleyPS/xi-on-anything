@@ -65,7 +65,7 @@ static enum sheet font_of(enum sheet s)
 }
 
 static const struct cell *
-read_cell(enum sheet s, const struct d3d8_skin_quad *q, const struct row **row)
+find_cell(enum sheet s, const struct d3d8_skin_quad *q, const struct row **row)
 {
 	float mid = (q->u[0] + q->u[1]) / 2, best = 1e9f;
 	const struct cell *found = NULL;
@@ -91,6 +91,34 @@ read_cell(enum sheet s, const struct d3d8_skin_quad *q, const struct row **row)
 		}
 	}
 	return found;
+}
+
+/* find_cell, remembering its answers: a sheet has few pieces, drawn often. */
+static const struct cell *
+read_cell(enum sheet s, const struct d3d8_skin_quad *q, const struct row **row)
+{
+	static struct known {
+		float at[4];
+		enum sheet sheet;
+		const struct cell *cell;
+		const struct row *row;
+	} seen[1024];
+	const float at[4] = { q->u[0], q->u[1], q->v[0], q->v[2] };
+	uint32_t bits[4], key = (uint32_t)s;
+	struct known *k;
+
+	memcpy(bits, at, sizeof(bits));
+	for (int i = 0; i < 4; ++i)
+		key = (key ^ bits[i]) * 0x9e3779b1u;
+	k = &seen[key >> 22];
+	if (k->sheet != s || memcmp(k->at, at, sizeof(at)) != 0) {
+		k->row = NULL;
+		k->cell = find_cell(s, q, &k->row);
+		k->sheet = s;
+		memcpy(k->at, at, sizeof(at));
+	}
+	*row = k->row;
+	return k->cell;
 }
 
 /* The dark rim, and a soft shadow below, for a glyph with pad around it. */

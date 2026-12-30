@@ -7319,6 +7319,7 @@ static void IDirect3DDevice8_DrawIndexedPrimitive(Guest *g)
  */
 /* fit_quad's, widen_quad's, inset_quad's, skin_draw's, d3d8_skin_emit's */
 static uint32_t g_quad_buf[5];
+enum { SKIN_STRIP = 128 }; /* the most quads in one of the skin's strips */
 
 static uint32_t fit_quad(uint32_t data, const Obj *t)
 {
@@ -7657,6 +7658,33 @@ static void skin_flush(void)
 	g_skin_later = 0;
 }
 
+/* Adds a quad to the strip at buf, joined by triangles of no area. */
+static uint32_t skin_strip(uint32_t buf, uint32_t verts,
+			   const struct d3d8_skin_quad *q)
+{
+	const float k = 1.0f / D3D8_SKIN_ATLAS;
+	uint8_t *v = GUEST_PTR(buf);
+	uint32_t at;
+
+	if (verts) {
+		memcpy(v + verts * 28, v + (verts - 1) * 28, 28);
+		verts += 2;
+	}
+	at = buf + verts * 28;
+	for (uint32_t i = 0; i < 4; ++i, at += 28) {
+		wr32(at, f2u(q->x[i]));
+		wr32(at + 4, f2u(q->y[i]));
+		wr32(at + 8, f2u(q->z));
+		wr32(at + 12, f2u(q->rhw));
+		wr32(at + 16, q->argb[i]);
+		wr32(at + 20, f2u(q->u[i] * k));
+		wr32(at + 24, f2u(q->v[i] * k));
+	}
+	if (verts)
+		memcpy(v + (verts - 1) * 28, v + verts * 28, 28);
+	return verts + 4;
+}
+
 void d3d8_skin_emit(const struct d3d8_skin_quad *q, uint32_t n)
 {
 	/* arguments: the texture, then the vertex colour. Ops: modulate */
@@ -7670,6 +7698,8 @@ void d3d8_skin_emit(const struct d3d8_skin_quad *q, uint32_t n)
 	} was;
 	State *s = &g_dev.cur;
 	const uint32_t buf = g_quad_buf[4];
+	/* Squeezed, each quad is placed by its own box, so it goes alone. */
+	const uint32_t most = g_ui_squeezed ? 1 : SKIN_STRIP;
 
 	if (!n || !g_skin_later || !g_skin_atlas || !obj(g_skin_state.tex))
 		return;
@@ -7697,27 +7727,23 @@ void d3d8_skin_emit(const struct d3d8_skin_quad *q, uint32_t n)
 	g_u_gen++;
 	g_pb_sgen++;
 	s->rs[171] = 1; /* BLENDOP ADD */
-	for (; n; --n, ++q) {
+	while (n) {
 		const uint32_t op = q->blend == D3D8_SKIN_TAKE ? 3 : 1;
+		uint32_t k = 1, verts = 0;
 
 		if (s->rs[171] != op) {
 			UI_FLUSH(D3D8_UB_STATE);
 			s->rs[171] = op;
 			g_pipe_gen++;
 		}
-		for (uint32_t i = 0; i < 4; ++i) {
-			const uint32_t at = buf + 28u * i;
-			const float k = 1.0f / D3D8_SKIN_ATLAS;
-
-			wr32(at, f2u(q->x[i]));
-			wr32(at + 4, f2u(q->y[i]));
-			wr32(at + 8, f2u(q->z));
-			wr32(at + 12, f2u(q->rhw));
-			wr32(at + 16, q->argb[i]);
-			wr32(at + 20, f2u(q->u[i] * k));
-			wr32(at + 24, f2u(q->v[i] * k));
-		}
-		draw(5, 2, 0, 0, 0, buf, 28);
+		while (k < n && k < most && q[k].rhw == q->rhw &&
+		       (q[k].blend == D3D8_SKIN_TAKE) == (op == 3))
+			++k;
+		for (uint32_t i = 0; i < k; ++i)
+			verts = skin_strip(buf, verts, &q[i]);
+		draw(5, verts - 2, 0, 0, 0, buf, 28);
+		n -= k;
+		q += k;
 	}
 	UI_FLUSH(D3D8_UB_STATE);
 	g_skin_emitting = 0;
@@ -13191,7 +13217,8 @@ void d3d8_setup(void)
 	g_fade_scissor = !(getenv("FFXI_FADE_SCISSOR") &&
 			   getenv("FFXI_FADE_SCISSOR")[0] == '0');
 	for (int i = 0; i < 5; ++i)
-		g_quad_buf[i] = gheap_alloc(4 * 28, 1);
+		g_quad_buf[i] =
+			gheap_alloc((i == 4 ? 6 * SKIN_STRIP : 4) * 28, 1);
 	g_vtbl[O_D3D] = make_vtbl("IDirect3D8", kD3D8);
 	g_vtbl[O_DEVICE] = make_vtbl("IDirect3DDevice8", kDevice);
 	g_vtbl[O_TEXTURE] = make_vtbl("IDirect3DTexture8", kTexture);

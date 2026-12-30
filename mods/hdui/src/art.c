@@ -169,30 +169,31 @@ static int at(int i, int lo, int hi, int wrap)
 	return i < lo ? lo : i >= hi ? hi - 1 : i;
 }
 
-/* The colour at x, y in texels, weighted by alpha. R, G, B, A, 0 to 255. */
-static void sample(const struct band *b, float x, float y, float out[4])
+/*
+ * One row of the sheet at n columns, its colours weighted by alpha. R, G, B, A,
+ * 0 to 255.
+ */
+static void widen(const struct band *b, int row, float *out, uint32_t n)
 {
-	int ix = (int)floorf(x), iy = (int)floorf(y);
-	float row[4][4];
+	const uint8_t *px = b->px + (size_t)row * (size_t)b->w * 4;
+	const float k = (float)b->w / (float)n;
 
-	for (int j = 0; j < 4; ++j) {
-		int yy = at(iy + j - 1, b->lo, b->hi, b->wrap) * b->w;
+	for (uint32_t i = 0; i < n; ++i, out += 4) {
+		const float x = ((float)i + 0.5f) * k - 0.5f;
+		const int ix = (int)floorf(x);
 		float p[4][4];
 
-		for (int i = 0; i < 4; ++i) {
+		for (int c = 0; c < 4; ++c) {
 			const uint8_t *t =
-				b->px +
-				(yy + at(ix + i - 1, 0, b->w, b->wrap)) * 4;
+				px + at(ix + c - 1, 0, b->w, b->wrap) * 4;
 
-			for (int k = 0; k < 4; ++k)
-				p[k][i] = k < 3 ? (float)t[k] * t[3] / 255 :
+			for (int m = 0; m < 4; ++m)
+				p[m][c] = m < 3 ? (float)t[m] * t[3] / 255 :
 						  t[3];
 		}
-		for (int k = 0; k < 4; ++k)
-			row[k][j] = cubic(p[k], x - (float)ix);
+		for (int m = 0; m < 4; ++m)
+			out[m] = cubic(p[m], x - (float)ix);
 	}
-	for (int k = 0; k < 4; ++k)
-		out[k] = cubic(row[k], y - (float)iy);
 }
 
 static uint8_t byte(float v)
@@ -202,21 +203,42 @@ static uint8_t byte(float v)
 
 /*
  * A band of a sheet, in out at n x n. hard: its alpha is on or off, so the
- * curve through it is made a clean edge again.
+ * curve through it is made a clean edge again. Across first, then down, as a
+ * row of the sheet serves many rows of out. 0 without memory.
  */
-static void enlarge(const struct band *b, int hard, uint8_t *out, uint32_t n)
+static int enlarge(const struct band *b, int hard, uint8_t *out, uint32_t n)
 {
-	float k = (float)b->w / (float)n;
-	uint32_t scale = n / (uint32_t)b->w;
+	const float k = (float)b->w / (float)n;
+	const uint32_t scale = n / (uint32_t)b->w;
+	const size_t row = (size_t)n * 4;
+	float *wide = malloc((size_t)(b->hi - b->lo) * row * sizeof(*wide));
 
+	if (!wide)
+		return 0;
+	for (int i = b->lo; i < b->hi; ++i)
+		widen(b, i, wide + (size_t)(i - b->lo) * row, n);
 	for (uint32_t y = (uint32_t)b->lo * scale; y < (uint32_t)b->hi * scale;
-	     ++y)
-		for (uint32_t x = 0; x < n; ++x) {
-			uint8_t *o = out + (y * n + x) * 4;
+	     ++y) {
+		const float fy = ((float)y + 0.5f) * k - 0.5f;
+		const int iy = (int)floorf(fy);
+		uint8_t *o = out + y * row;
+		const float *r[4];
+
+		for (int j = 0; j < 4; ++j)
+			r[j] = wide +
+			       (size_t)(at(iy + j - 1, b->lo, b->hi, b->wrap) -
+					b->lo) *
+				       row;
+		for (uint32_t x = 0; x < n; ++x, o += 4) {
 			float c[4], a;
 
-			sample(b, ((float)x + 0.5f) * k - 0.5f,
-			       ((float)y + 0.5f) * k - 0.5f, c);
+			for (int m = 0; m < 4; ++m) {
+				const size_t i = (size_t)x * 4 + (size_t)m;
+				const float p[4] = { r[0][i], r[1][i], r[2][i],
+						     r[3][i] };
+
+				c[m] = cubic(p, fy - (float)iy);
+			}
 			a = c[3];
 			for (int i = 0; i < 3; ++i)
 				o[i] = byte(a > 1 ? c[i] * 255 / a : 0);
@@ -224,27 +246,30 @@ static void enlarge(const struct band *b, int hard, uint8_t *out, uint32_t n)
 				a = (a - 95) * 4;
 			o[3] = byte(a);
 		}
+	}
+	free(wide);
+	return 1;
 }
 
 /*
  * The gauge sheet's rows of pieces touch, so each is enlarged alone. Else a
  * piece would show the edge of its neighbour.
  */
-static void whole(enum sheet s, const uint8_t *px, uint32_t w, int hard,
-		  uint8_t *out, uint32_t n)
+static int whole(enum sheet s, const uint8_t *px, uint32_t w, int hard,
+		 uint8_t *out, uint32_t n)
 {
 	static const int rows[] = { 0, 16, 32, 64 };
 	struct band b = { px, (int)w, s == SHEET_PANEL, 0, (int)w };
 
-	if (s != SHEET_GAUGE) {
-		enlarge(&b, hard, out, n);
-		return;
-	}
+	if (s != SHEET_GAUGE)
+		return enlarge(&b, hard, out, n);
 	for (int i = 0; i < 3; ++i) {
 		b.lo = rows[i];
 		b.hi = rows[i + 1];
-		enlarge(&b, hard, out, n);
+		if (!enlarge(&b, hard, out, n))
+			return 0;
 	}
+	return 1;
 }
 
 /* ---- drawings ------------------------------------------------------- */
@@ -505,6 +530,13 @@ static int compose(enum sheet s, int square, int amax, uint8_t *out, uint32_t w,
 	return 1;
 }
 
+/* Whether a sheet's drawing leaves nothing of the game's art. */
+static int covered(enum sheet s)
+{
+	return s == SHEET_BUTTON || s == SHEET_MARKS || s == SHEET_ARROW ||
+	       s == SHEET_NET;
+}
+
 /* Whether the mod draws all there is on a sheet itself. */
 static int drawn(enum sheet s)
 {
@@ -524,7 +556,8 @@ uint8_t *art_draw(enum sheet s, uint32_t w, uint32_t format, const uint8_t *px,
 	out = malloc((size_t)n * n * 4);
 	if (!in || !out || !decode(format, px, pitch, w, in))
 		goto fail;
-	whole(s, in, w, format == DXT1, out, n);
+	if (!covered(s) && !whole(s, in, w, format == DXT1, out, n))
+		goto fail;
 	amax = max_alpha(in, w);
 	if (s == SHEET_ARROW) /* the game's is a little clear */
 		amax = ALPHA_FULL;
