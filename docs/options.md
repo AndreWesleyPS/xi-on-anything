@@ -27,7 +27,7 @@ See [Features by client build](#features-by-client-build) at the end.
 
 Defaults are the code's. `fx` is on (1). `FFXI_FX=0` turns every scene effect off, and the keys below it keep
 their values for when it is on. Android builds have no Graphics, Shadows, Lighting, Atmosphere or
-Water page and no Display › FPS Counter row; Addons shows only with `--android-addons 1`.
+Water page and no Display › FPS Counter row; `--android-addons 0` takes out Addons.
 
 ---
 

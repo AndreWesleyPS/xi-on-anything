@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "imgui.h"
+#include "../svc/gameui.h"
 
 /* Inter, bold or regular, sized per call. Falls back to ImGui's font. */
 ImFont *mod_font(int bold);
@@ -24,6 +25,21 @@ ImVec2 mod_side_key(float w, float h, int slot);
  */
 void mod_text(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
 	      ImU32 col, const char *t, bool centre = false);
+
+/*
+ * Hides the game's windows a card stands in for: a comma list, NULL for
+ * none. now is what the card hides, kept by the card.
+ */
+inline void mod_hide(const char *&now, const char *names)
+{
+	if (now == names)
+		return;
+	if (now)
+		gameui_show(now);
+	if (names)
+		gameui_hide(names);
+	now = names;
+}
 
 /* A zone's name in the game's language, as UTF-8. Empty if it has none. */
 void mod_zone_name(uint32_t id, char *out, size_t n);

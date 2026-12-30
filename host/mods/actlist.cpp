@@ -13,7 +13,7 @@
  * nearest the targets the game's cursor allows (it passes the spell's or
  * ability's own). Mounts run /mount, as the mount list does. Ranged Atk.
  * runs /shoot through an enemy cursor, as abimenu's row does (0x10140d70).
- * Manual Sort and the Blue Magic list's fallback are the game's own rows.
+ * Manual Sort is only in the game's own windows, so it is not here.
  * Labels and help lines are the client's; the card's words are not.
  *
  * XI_MODS_FAKE_ACTS=1 fakes what a test server lacks, in this screen only:
@@ -61,27 +61,25 @@ enum Kind { L_SPELLS, L_ABILITIES, L_RANGED, L_MOUNTS, L_TRUST };
 
 /*
  * type: ResSpell.type for magic (mgcmenu's rows, 2026-12-03 0x10140c40),
- * the ability list's type for abilities (abimenu's, 0x10140f60). sort:
- * the game offers Manual Sort (abisortw opens only for these).
+ * the ability list's type for abilities (abimenu's, 0x10140f60).
  */
 struct ListDef {
 	const char *name, *help;
 	int kind, type;
-	bool sort;
 };
 
 /* In the order of hub.cpp's MAGIC_ROWS. */
 const ListDef MAGIC[] = {
-	{ "White Magic", "View list of white magic.", L_SPELLS, 1, true },
-	{ "Black Magic", "View list of black magic.", L_SPELLS, 2, true },
-	{ "Songs", "View list of bard songs.", L_SPELLS, 5, true },
-	{ "Ninjutsu", "View list of ninjutsu.", L_SPELLS, 4, true },
-	{ "Summoning", "View list of summoning magic.", L_SPELLS, 3, true },
+	{ "White Magic", "View list of white magic.", L_SPELLS, 1 },
+	{ "Black Magic", "View list of black magic.", L_SPELLS, 2 },
+	{ "Songs", "View list of bard songs.", L_SPELLS, 5 },
+	{ "Ninjutsu", "View list of ninjutsu.", L_SPELLS, 4 },
+	{ "Summoning", "View list of summoning magic.", L_SPELLS, 3 },
 	{ "Blue Magic",
 	  "View list of blue magic. Exceeding certain values (8/16/24) allows the bestowal of Job Trait effects.",
-	  L_SPELLS, 6, true },
-	{ "Geomancy", "View list of geomancy.", L_SPELLS, 7, true },
-	{ "Trust", "Display a list of Trust magic.", L_TRUST, 8, true },
+	  L_SPELLS, 6 },
+	{ "Geomancy", "View list of geomancy.", L_SPELLS, 7 },
+	{ "Trust", "Display a list of Trust magic.", L_TRUST, 8 },
 };
 
 /*
@@ -91,27 +89,26 @@ const ListDef MAGIC[] = {
 const ListDef MONSTER[] = {
 	{ "Monster Traits",
 	  "View all attributes achieved so far for this monster.", L_ABILITIES,
-	  4, false },
+	  4 },
 	{ "Monster Skills", "Use TP to activate Monster Skills.", L_ABILITIES,
-	  0x14, false },
+	  0x14 },
 	{ "Monster Abilities", "Activate special abilities of current monster.",
-	  L_ABILITIES, 1, false },
+	  L_ABILITIES, 1 },
 };
 
 /* In the order of hub.cpp's ABILITY_ROWS. */
 const ListDef ABILITIES[] = {
 	{ "Job Traits", "View bonuses and other traits of current jobs.",
-	  L_ABILITIES, 4, false },
+	  L_ABILITIES, 4 },
 	{ "Job Abil.", "Activate special abilities of current jobs.",
-	  L_ABILITIES, 1, true },
+	  L_ABILITIES, 1 },
 	{ "Weapon Skl.",
 	  "Use TP to perform special attacks associated with equipped weapon type.",
-	  L_ABILITIES, 3, true },
+	  L_ABILITIES, 3 },
 	{ "Ranged Atk.", "Attack current target with ranged weapon.", L_RANGED,
-	  0, false },
-	{ "Mount", "Call forth your mount.", L_MOUNTS, 0, true },
-	{ "Pet Command", "Issue command to pet monster.", L_ABILITIES, 2,
-	  false },
+	  0 },
+	{ "Mount", "Call forth your mount.", L_MOUNTS, 0 },
+	{ "Pet Command", "Issue command to pet monster.", L_ABILITIES, 2 },
 };
 
 enum {
@@ -157,7 +154,7 @@ const ImU32 LINE = IM_COL32(42, 42, 42, 255), LIT = IM_COL32(38, 38, 38, 255),
 
 /* Body spot ids: kind * 10000 + a number. */
 enum { B_ROW = 1, B_KEY, B_SORT, B_ASK };
-enum Sort { S_AUTO, S_MANUAL, S_BLUE };
+enum Sort { S_AUTO, S_BLUE };
 
 struct Row {
 	uint16_t id;
@@ -794,20 +791,12 @@ float top_bar(ImDrawList *dl, ImVec2 a, ImVec2 b)
 		 title());
 	menu_list_caps(&S.list_ui, dl, ImVec2(a.x + P(PAD) + P(174), y + P(3)),
 		       P(40), DIM, count);
-	/* the game's sort menus: mgcsortw, blusortw, abisortw */
 	if (spells && d->type == SPELL_BLUE) {
 		x -= kw + P(4);
 		menu_list_body_key(&S.list_ui, dl, B_SORT * 10000 + S_BLUE, -1,
 				   ImVec2(x, a.y + P(4)),
 				   ImVec2(x + kw, a.y + P(TOP_H) - P(4)),
 				   "Blue Magic", false, !blue_mage());
-	}
-	if (d->sort && !S.folder) {
-		x -= kw + P(4);
-		menu_list_body_key(&S.list_ui, dl, B_SORT * 10000 + S_MANUAL,
-				   -1, ImVec2(x, a.y + P(4)),
-				   ImVec2(x + kw, a.y + P(TOP_H) - P(4)),
-				   "Manual Sort", false, !S.nrows);
 	}
 	if (spells) {
 		x -= kw + P(4);
@@ -1053,11 +1042,8 @@ int tap_sort(int v)
 		S.ask = true;
 		return ACT_STAY;
 	}
-	case S_MANUAL:
-		return ACT_GAME;
 	default:
-		/* without its holder, the game's Blue Magic list has the row */
-		return mods_blue_magic_set() ? ACT_CLOSE : ACT_GAME;
+		return mods_blue_magic_set() ? ACT_CLOSE : ACT_STAY;
 	}
 }
 

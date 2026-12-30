@@ -72,7 +72,7 @@ const int ACT_HELP[TABS] = { H_MARK_ACTS, H_SCAN_ACTS, 0 };
 enum { NPINS = 192, NROWS = 64, NSPOTS = 16 + NROWS + NPINS, TEXT = 96 };
 
 /* The game's windows the panel lists in their place. */
-const char *const LISTS = "mapv3,mapv2,scanlist,mapscan,maplist";
+const char *const LISTS = "map0,mapv3,mapv2,scanlist,mapscan,maplist";
 
 /* Frames a tap waits for a busy map, and the map to come back. */
 enum { PEND_FRAMES = 120, REOPEN_FRAMES = 180 };
@@ -121,6 +121,7 @@ struct St {
 	Spot press;
 	ImVec2 at;
 	bool dragging;
+	bool picture; /* the frame shows a primer picture, not a map */
 	char area[TEXT], grid[16], tabs[TABS][32];
 } S;
 
@@ -388,6 +389,11 @@ bool map_shown(void)
 	return mio_ready() && mio_shown();
 }
 
+bool map_picture(void)
+{
+	return S.picture;
+}
+
 bool map_ready(void)
 {
 	int own;
@@ -397,6 +403,7 @@ bool map_ready(void)
 
 void map_open(void)
 {
+	S.picture = mio_shown() && mods_window_primer();
 	S.held = -1;
 	S.dragging = false;
 	S.want = -1;
@@ -423,6 +430,7 @@ void map_close(void)
 	S.held = -1;
 	S.pend_win = -1;
 	S.reopen = 0;
+	S.picture = false;
 	gameui_show(LISTS);
 	if (mio_shown())
 		mio_close();
@@ -430,6 +438,8 @@ void map_close(void)
 
 int map_frame(void)
 {
+	if (S.picture)
+		return mio_shown() ? MAP_STAY : MAP_BACK;
 	if (mio_shown()) {
 		S.seen = true;
 		if (S.reopen > 0)
@@ -453,6 +463,11 @@ int map_frame(void)
 
 int map_back(void)
 {
+	/* map_frame leaves once the frame has closed */
+	if (S.picture) {
+		mio_frame_key(0);
+		return MAP_STAY;
+	}
 	return step_back() ? MAP_STAY : MAP_BACK;
 }
 
@@ -467,6 +482,12 @@ void map_draw(ImDrawList *dl, float w, float h, float pt)
 	S.nspots = 0;
 	/* the map takes drags; keys and pins go over it */
 	spot(K_MAP, 0, ImVec2(0, 0), ImVec2(w, h));
+	if (S.picture) {
+		y = h - P(PAD) - P(KEY_H);
+		key(dl, K_BACK, 0, ImVec2(0, y),
+		    ImVec2(P(SIDE_W) / 2, y + P(KEY_H)), "Back", false);
+		return;
+	}
 	for (int i = 0; i < S.npins; ++i) {
 		const struct mio_pin *p = &S.pins[i];
 		ImVec2 c(p->x * w, p->y * h);
@@ -617,7 +638,8 @@ int map_pointer(int id, int phase, float x, float y)
 			mio_frame_key(1);
 		return MAP_STAY;
 	case K_MAP:
-		if ((mio_mode() == MIO_PLACING || mio_mode() == MIO_SCANNING) &&
+		if (!S.picture &&
+		    (mio_mode() == MIO_PLACING || mio_mode() == MIO_SCANNING) &&
 		    mio_point(x / S.w, y / S.h))
 			mio_frame_key(1);
 		return MAP_STAY;

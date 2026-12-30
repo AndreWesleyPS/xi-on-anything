@@ -20,6 +20,11 @@ enum MapTap {
 bool map_ready(void);
 /* The game's map is up, opened here or by the game. */
 bool map_shown(void);
+/*
+ * The map's frame shows a picture of the Adventuring Primer. This screen
+ * then has only a Back key, and the game's own list comes back after it.
+ */
+bool map_picture(void);
 /* Opens the game's map of the area you are in. */
 void map_open(void);
 /* Closes the map as Escape on its menu does. */

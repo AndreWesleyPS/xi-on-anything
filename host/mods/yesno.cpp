@@ -186,6 +186,10 @@ void draw(float w, float h)
 	top = S.now.kind == YN_DEAD ?
 		      P(PAD) * 4 :
 		      (h - (hh + th + P(KEY_H) + 2 * P(PAD))) / 2;
+	/* under the text it asks about, if that is up */
+	if (S.now.kind != YN_DEAD && mods_window_behind() > 0)
+		top = SDL_min(SDL_max(top, mods_window_behind() + P(GAP)),
+			      h - hh - th - P(KEY_H) - 3 * P(PAD));
 	y = top;
 	if (S.now.kind != YN_DEAD)
 		dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), SHADE);

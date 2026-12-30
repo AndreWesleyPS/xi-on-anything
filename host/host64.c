@@ -153,6 +153,7 @@
 #include "frametrace.h"
 #include "addons/addons.h"
 #include "svc/game.h"
+#include "svc/skin.h"
 #include "svc/packets.h"
 #include "svc/res.h"
 #include "svc/svc.h"
@@ -250,29 +251,58 @@ static const char *feature_why(const char *id)
 	return "";
 }
 
-static void print_mod(int first, const char *section, const char *key,
-		      const char *title, const char *about, int on,
-		      const char *why)
+/* Adds one mod to the JSON in buf at n. Returns the length it needs. */
+static int json_mod(char *buf, int cap, int n, const char *section,
+		    const char *key, const char *title, const char *about,
+		    int on, const char *why)
 {
-	printf("%s\n  {\"section\": \"%s\", \"key\": \"%s\", \"title\": \"%s\",",
-	       first ? "" : ",", section, key, title);
-	printf(" \"about\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
-	       about ? about : "", on ? "true" : "false", why ? why : "");
+	size_t room = n < cap ? (size_t)(cap - n) : 0;
+
+	return n +
+	       snprintf(
+		       room ? buf + n : NULL, room,
+		       "%s\n  {\"section\": \"%s\", \"key\": \"%s\", \"title\": \"%s\", \"about\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
+		       n ? "," : "", section, key, title, about ? about : "",
+		       on ? "true" : "false", why ? why : "");
 }
 
 /*
  * The mods with a switch in mods.cfg, so the launcher can show it. on is what
  * a mod is with no line there.
  */
-static void print_mods(void)
+static int json_mods(char *buf, int cap)
 {
+	int n = 0;
+
 	for (int i = 0; i < xi_nmods; ++i)
-		print_mod(!i, "mods", xi_mods[i].name, xi_mods[i].title,
-			  xi_mods[i].about, !xi_mods[i].default_off,
-			  xi_mods[i].off);
+		n = json_mod(buf, cap, n, "mods", xi_mods[i].name,
+			     xi_mods[i].title, xi_mods[i].about,
+			     !xi_mods[i].default_off, xi_mods[i].off);
 	for (int i = 0; i < mods_count(); ++i)
-		print_mod(!i && !xi_nmods, "touch", mods_at(i)->key,
-			  mods_at(i)->name, mods_at(i)->help, 0, NULL);
+		n = json_mod(buf, cap, n, "touch", mods_at(i)->key,
+			     mods_at(i)->name, mods_at(i)->help, 0, NULL);
+	return n;
+}
+
+/*
+ * The mods as {"mods": [...]}. A phone's launcher cannot run --features, so
+ * it loads the game's library and calls this. Returns the length, or -1 if
+ * buf is too small.
+ */
+__attribute__((visibility("default"))) int xi_mods_json(char *buf, int cap);
+int xi_mods_json(char *buf, int cap)
+{
+	static const char head[] = "{\"mods\": [", tail[] = "\n]}";
+	int h = sizeof(head) - 1, t = sizeof(tail) - 1, n;
+
+	if (cap <= h + t)
+		return -1;
+	memcpy(buf, head, h);
+	n = json_mods(buf + h, cap - h - t);
+	if (n >= cap - h - t)
+		return -1;
+	memcpy(buf + h + n, tail, t + 1);
+	return h + n + t;
 }
 
 /* host64 --features: the table as JSON, so a launcher can show what is off */
@@ -293,7 +323,10 @@ static void print_features(void)
 		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\"}",
 		       i ? "," : "", gfx[i].id, gfx[i].title);
 	printf("\n], \"mods\": [");
-	print_mods();
+	static char mods[1 << 16];
+
+	if (json_mods(mods, sizeof(mods)) < (int)sizeof(mods))
+		fputs(mods, stdout);
 	printf("\n]}\n");
 }
 
@@ -2774,6 +2807,10 @@ int main(int argc, char **argv)
 	if ((bundled_tex_env && bundled_tex_env[0] == '0') ||
 	    !bundled_path(argv[0], "textures", bundled_tex, sizeof bundled_tex))
 		bundled_tex[0] = 0;
+	static char fonts_dir[1100];
+
+	if (bundled_path(argv[0], "fonts", fonts_dir, sizeof(fonts_dir)))
+		skin_fonts_dir(fonts_dir);
 	const char *server_name =
 		NULL; /* --server as given, for the sign-in screen; with a PlayOnline
                                      * session, a private PlayOnline server the game's hosts go to */

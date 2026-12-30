@@ -257,7 +257,7 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/svc/overlay.c', 'host/svc/cmd.c', 'host/svc/mods.c',
                 'host/svc/undo.c',
                 'host/svc/panel.c', 'host/svc/clock.c', 'host/svc/draw.c',
-                'host/svc/gameui.c', 'host/svc/claims.c',
+                'host/svc/gameui.c', 'host/svc/claims.c', 'host/svc/skin.c',
                 'host/svc/contact.c',
                 'host/svc/ipc.c', 'host/svc/ipc_local.c',
                 'host/svc/peers.c', 'host/svc/peers_game.c',
@@ -1024,6 +1024,10 @@ def app(game, a):
     shutil.copy(os.path.join(ROOT, 'platforms', 'macos', 'icon.icns'), res)
     shutil.copy(os.path.join(ROOT, 'build', 'runtime.json'), res)  # the launcher's rebuild check
     shutil.copytree(os.path.join(ROOT, 'assets', 'textures'), os.path.join(res, 'textures'))  # bundled hi-res packs
+    os.makedirs(os.path.join(res, 'fonts'))
+    for font in buildinfo.GAME_FONTS:
+        shutil.copy(os.path.join(buildinfo.FONTS, font),
+                    os.path.join(res, 'fonts'))
     keys = {'FFXIGameFolder': game}
     if a.server:
         keys['FFXIServer'] = a.server

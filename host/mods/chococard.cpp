@@ -64,6 +64,7 @@ const ImU32 GRADE[4] = {
 };
 
 struct St {
+	const char *hidden;
 	bool labels;
 	char back[LABEL], update[LABEL], betting[LABEL], title[LABEL],
 		ending[LABEL], closed[LABEL];
@@ -193,6 +194,9 @@ void frame(void)
 		return;
 	S.wait = READ_EVERY;
 	choco_read(&S.v);
+	mod_hide(S.hidden, S.v.kind == CHOCO_BOARD ? "chocobor" :
+			   S.v.kind == CHOCO_CARD  ? "racecard" :
+						     NULL);
 	if (!S.v.kind) {
 		S.last_kind = CHOCO_NONE;
 		return;
@@ -338,7 +342,8 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int up)
 {
-	(void)up;
+	if (!up)
+		mod_hide(S.hidden, NULL);
 	S.held = false;
 	S.held_id = -1;
 }

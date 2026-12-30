@@ -6,19 +6,27 @@
 
 #include "lineedit.h"
 #include "mods.h"
+#include "padset.h"
 #include "../svc/config.h"
 #include "../svc/life.h"
 #include "../svc/mods.h"
 
-/* The main menu is last: its sheet takes taps over every other mod's keys. */
+/*
+ * The main menu is the last part: its sheet takes taps over every other
+ * mod's keys. The two after it are not parts, so they have no switch. The
+ * card for the windows left over is on with the touch UI. The controller's
+ * setup is always on, as it also serves the game's own menus.
+ */
 static const struct mod *const MODS[] = {
-	&MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY, &MOD_TARGET,
-	&MOD_TRUSTS,  &MOD_EQUIP,  &MOD_BLU,   &MOD_PUP,
-	&MOD_MONSTER, &MOD_ASCEND, &MOD_YESNO, &MOD_ROWS,
-	&MOD_LISTS,   &MOD_RACES,  &MOD_GEAR,  &MOD_HUB,
+	&MOD_ACTIONS, &MOD_CHAT,    &MOD_PARTY,	  &MOD_TARGET,	&MOD_TRUSTS,
+	&MOD_EQUIP,   &MOD_BLU,	    &MOD_PUP,	  &MOD_MONSTER, &MOD_ASCEND,
+	&MOD_YESNO,   &MOD_ROWS,    &MOD_LISTS,	  &MOD_RACES,	&MOD_GEAR,
+	&MOD_HUB,     &MOD_WINDOWS, &MOD_PADPAGE,
 };
 enum {
 	NMODS = SDL_arraysize(MODS),
+	WINDOWS_AT = NMODS - 2,
+	NPARTS = WINDOWS_AT,
 	MAX_HITS = 64,
 	QUEUE = 64,
 	HELD = 10,
@@ -52,12 +60,12 @@ static int g_nqueue;
 
 int mods_count(void)
 {
-	return NMODS;
+	return NPARTS;
 }
 
 const struct mod *mods_at(int i)
 {
-	return i >= 0 && i < NMODS ? MODS[i] : NULL;
+	return i >= 0 && i < NPARTS ? MODS[i] : NULL;
 }
 
 static void turn(int i, int on)
@@ -91,8 +99,10 @@ static int chosen(int i)
 void mods_touch_apply(int group)
 {
 	g_group = group;
-	for (int i = 0; g_ready && i < NMODS; ++i)
+	for (int i = 0; g_ready && i < NPARTS; ++i)
 		turn(i, g_group && chosen(i));
+	if (g_ready)
+		turn(WINDOWS_AT, g_group != 0);
 }
 
 int mods_blocks(int block)
@@ -113,8 +123,10 @@ static void load(void)
 	int any = 0;
 
 	g_ready = 1;
+	padset_load();
+	turn(NMODS - 1, 1);
 	mods_touch_apply(g_group);
-	for (int i = 0; i < NMODS; ++i)
+	for (int i = 0; i < NPARTS; ++i)
 		any |= chosen(i);
 	if (any && !config_get("mods", SECTION, NULL))
 		mods_want(mods_find(SECTION), 1);
@@ -253,8 +265,13 @@ int mods_sheet_up(void)
 
 int mods_escape(void)
 {
+	int modal = SDL_GetAtomicInt(&g_modal);
+
+	/* the window a Windows card stands for is the game's to close */
+	if (modal && MODS[modal - 1] == &MOD_WINDOWS)
+		return 0;
 	/* a prompt waits for its own keys: Escape goes to it alone */
-	if (SDL_GetAtomicInt(&g_modal)) {
+	if (modal) {
 		SDL_SetAtomicInt(&g_modal_escape, 1);
 		return 1;
 	}
@@ -312,10 +329,12 @@ void mods_press_key(int scancode)
 
 int mods_wants_draw(void)
 {
-	for (int i = 0; i < NMODS; ++i)
+	if (padpage_up())
+		return 1;
+	for (int i = 0; i < NPARTS; ++i)
 		if (g_on[i] && MODS[i]->draw)
 			return 1;
-	return 0;
+	return g_on[WINDOWS_AT];
 }
 
 void mods_draw(float w, float h)

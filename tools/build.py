@@ -451,6 +451,7 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\svc\\clock.c',
              'host\\svc\\draw.c', 'host\\svc\\gameui.c',
              'host\\svc\\claims.c', 'host\\svc\\contact.c',
+             'host\\svc\\skin.c',
              'host\\svc\\ipc.c',
              'host\\svc\\ipc_local.c', 'host\\svc\\peers.c',
              'host\\svc\\peers_game.c',

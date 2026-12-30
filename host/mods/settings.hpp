@@ -24,8 +24,8 @@ enum ConfigPage {
 	CONFIG_EFFECTS,
 	CONFIG_MOUSE,
 	CONFIG_GLOBAL,
-	CONFIG_GAMEPAD,
-	CONFIG_ADVANCED, /* host/modern.c's, only where it is there */
+	CONFIG_GAMEPAD, /* host/modern.c's, as is the next */
+	CONFIG_ADVANCED, /* only where it is there */
 	CONFIG_PAGES,
 };
 
@@ -34,7 +34,6 @@ enum ConfigTap {
 	CONFIG_STAY,
 	CONFIG_BACK,
 	CONFIG_CLOSE, /* close the sheet */
-	CONFIG_GAME, /* close the sheet and open config_page()'s game page */
 };
 
 /* The build can read and set Config, and the values are the character's. */

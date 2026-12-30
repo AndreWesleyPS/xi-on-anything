@@ -81,6 +81,9 @@ int mods_blocks(int block);
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
 	MOD_TRUSTS, MOD_EQUIP, MOD_BLU, MOD_PUP, MOD_MONSTER, MOD_ASCEND,
 	MOD_YESNO, MOD_ROWS, MOD_LISTS, MOD_RACES, MOD_GEAR, MOD_HUB;
+/* The on-screen controller's setup (padpage.cpp): always on, no part. */
+extern const struct mod MOD_WINDOWS;
+extern const struct mod MOD_PADPAGE;
 
 /* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
 void mods_init(void);
@@ -134,8 +137,11 @@ int mods_game_trust_list(void);
  * game's own menu.
  * mods_main_menu_row: runs row `row` (1-12) of page 0 ("menuwind") or 1
  * ("socialme") as a confirm on it does. mods_main_menu_ok: not in an event
- * or cutscene, and not dead.
+ * or cutscene, and not dead. mods_menu_focused: one of the game's windows
+ * has the keys.
  */
+int mods_menu_focused(void);
+int mods_event_busy(void); /* in an event or cutscene; game thread */
 int mods_main_menu_key(void);
 int mods_game_main_menu(void);
 int mods_main_menu_row(int page, int row);
@@ -417,7 +423,8 @@ void mods_party_set_alarm(int v);
 /*
  * The trade the game runs (2026-12-03 0x10152860 on). Slot 0 is gil,
  * 1-8 the items. state and partner_state are the game's: 3 trading,
- * 4 pressed OK. state 0 when no trade is open. Game thread.
+ * 4 pressed OK. state 0 when no trade is open. The offer to an NPC runs
+ * through the same calls while its window is open. Game thread.
  */
 struct mod_trade_slot {
 	uint16_t id;
@@ -426,6 +433,7 @@ struct mod_trade_slot {
 };
 struct mod_trade {
 	int state, partner_state;
+	int npc; /* offered to an NPC, which has no side of its own */
 	char partner[32];
 	struct mod_trade_slot mine[9], theirs[9];
 };
@@ -516,6 +524,16 @@ struct mod_region_pin {
 };
 int mods_region_row(void);
 int mods_region_open(int row);
+/* 1 while the typing goes to a window the Windows card shows, not to chat. */
+int mods_window_typing(void);
+/* The Windows card is on screen with one of the game's windows. */
+int mods_window_shown(void);
+/* The Adventuring Primer is open, on its list or on one of its pictures. */
+int mods_window_primer(void);
+/* Where the text the Windows card shows over a prompt ends, 0 for none. */
+float mods_window_behind(void);
+/* Picks a row of the named game window as soon as it opens. */
+void mods_window_pick(const char *name, int row);
 int mods_region_close(void);
 int mods_region_pins(struct mod_region_pin *out, int cap);
 int mods_region_goto(int i);

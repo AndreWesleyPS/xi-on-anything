@@ -12,7 +12,9 @@
  *     left, and moves the player.
  *   - A drag anywhere else turns the camera (the right stick).
  *   - Face buttons (PlayStation shapes, like FFXI's console pads), D-pad,
- *     L1/R1, L2/R2 (the macro palette), SELECT and START.
+ *     L1/R1, L2/R2 (the macro palette), L3/R3, SELECT and START, and the
+ *     player's shortcuts, which press several in order. The setup screen
+ *     (mods/padpage.cpp) turns each on or off.
  *   - A quick tap off the controls clicks there, for menus and targets.
  *   - A quick sideways flick off the controls is a swipe. It goes to the
  *     event bus as "swipe", x 1 for right and -1 for left, for mods.
@@ -52,12 +54,13 @@
 #include "modern.h"
 #include "addons/host.h"
 #include "mods/mods.h"
+#include "mods/padset.h"
 #include "svc/game.h"
 #include "svc/gameui.h"
 #include "svc/events.h"
+#include "svc/mods.h"
+#include "touch.h"
 
-void touch_init(void);
-void touch_frame(int in_game);
 static void refresh(SDL_Window *win);
 static void draw(void);
 
@@ -86,6 +89,7 @@ enum {
 	DPAD_GAP = 36,
 	PILL_W = 30,
 	PILL_H = 15,
+	CUT_W = 40, /* half a shortcut's width */
 	TOGGLE = 44, /* points: Apple's smallest tap target */
 	TOGGLE_MARGIN =
 		16, /* from the safe area's corner where there is no bar (an iPad) */
@@ -106,7 +110,9 @@ enum Ctl {
 	C_KEY, /* keyboard key; btn is the scancode */
 	C_TOGGLE, /* shows or hides the controls; hold to edit layout */
 	C_LOCK, /* locks the layout, or shows it is being edited */
-	C_PADCFG, /* opens Config > Gamepad (host/modern.c) */
+	C_CUT, /* shortcut btn (mods/padset.h) */
+	C_STYLE, /* the touch menus, or back to the controller */
+	C_SETUP, /* editing: opens the setup screen */
 	C_RESET, /* editing: puts every group back */
 	C_DONE, /* editing: keeps the layout */
 	C_DRAG, /* editing: a finger moving a group */
@@ -122,6 +128,10 @@ enum Group {
 	G_LEFT, /* L1, L2 */
 	G_RIGHT,
 	G_MENU, /* SELECT, START */
+	G_L3,
+	G_R3,
+	G_CUT, /* the first shortcut; each moves alone */
+	G_CUT_LAST = G_CUT + PAD_CUTS - 1,
 	G_COUNT,
 };
 
@@ -144,6 +154,10 @@ static float g_scale =
 	1.0f; /* window units per point (Android: density, iOS: 1) */
 static float g_stick_x, g_stick_y; /* the stick's resting place */
 static int g_editing; /* the layout is being edited (the toggle held) */
+static struct padset g_set; /* as last laid out */
+static char g_cut_label[PAD_CUTS][16];
+/* asked for by a finger, done on the game's thread (touch_frame) */
+static SDL_AtomicInt g_ask_setup, g_ask_style, g_ask_arrange;
 static int g_swipe; /* a swipe for the game's frame to raise: 1, -1 or 0 */
 static int g_group; /* the group add() puts controls in */
 static float g_off[G_COUNT]
@@ -151,6 +165,7 @@ static float g_off[G_COUNT]
 static char g_shape[32]; /* window size in points ("874x402"); one layout each */
 static SDL_Window *g_win; /* the window last laid out for */
 static SDL_FRect g_safe; /* its safe area, in points */
+static int g_bar; /* the corner buttons sit in a phone's black bar */
 
 /* the fingers on the screen */
 typedef struct Finger {
@@ -503,6 +518,53 @@ static int touch_mods_on(void)
 	return 0;
 }
 
+/* 1 if the player has this PadKey on screen. */
+static int wanted(int key)
+{
+	return !(g_set.off >> key & 1);
+}
+
+static void add_dpad(float x, float y)
+{
+	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_UP, GFX_TOUCH_BUTTON, GFX_SYM_UP,
+	    NULL, x, y - DPAD_GAP, DPAD, DPAD);
+	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_DOWN, GFX_TOUCH_BUTTON,
+	    GFX_SYM_DOWN, NULL, x, y + DPAD_GAP, DPAD, DPAD);
+	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_LEFT, GFX_TOUCH_BUTTON,
+	    GFX_SYM_LEFT, NULL, x - DPAD_GAP, y, DPAD, DPAD);
+	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, GFX_TOUCH_BUTTON,
+	    GFX_SYM_RIGHT, NULL, x + DPAD_GAP, y, DPAD, DPAD);
+}
+
+/*
+ * L3 by the D-pad and R3 by the face buttons, given their centres. The
+ * shortcuts go over R3, two to a row.
+ */
+static void add_extras(float dx, float dy, float fx, float fy)
+{
+	float x = fx - FACE_GAP - FACE - 12, y = fy + FACE_GAP;
+
+	g_group = G_L3;
+	if (wanted(PAD_L3))
+		add(C_BUTTON, SDL_GAMEPAD_BUTTON_LEFT_STICK, GFX_TOUCH_PILL, 0,
+		    "L3", dx + DPAD_GAP + DPAD + 12 + PILL_W, dy + DPAD_GAP,
+		    PILL_W, PILL_H);
+	g_group = G_R3;
+	if (wanted(PAD_R3))
+		add(C_BUTTON, SDL_GAMEPAD_BUTTON_RIGHT_STICK, GFX_TOUCH_PILL, 0,
+		    "R3", x - PILL_W, y, PILL_W, PILL_H);
+	for (int i = 0, n = 0; i < PAD_CUTS; ++i) {
+		if (!padset_shown(&g_set, i))
+			continue;
+		padset_label(&g_set, i, g_cut_label[i], sizeof(g_cut_label[i]));
+		g_group = G_CUT + i;
+		add(C_CUT, i, GFX_TOUCH_PILL, 0, g_cut_label[i],
+		    x - CUT_W - (float)(n % 2) * (2 * CUT_W + 8),
+		    y - (float)(n / 2 + 1) * (2 * PILL_H + 10), CUT_W, PILL_H);
+		++n;
+	}
+}
+
 /* Lays out the controls for the window. Outside the game, only Back. */
 static void layout(SDL_Window *win, int controls)
 {
@@ -527,6 +589,8 @@ static void layout(SDL_Window *win, int controls)
 	 * the safe area's top-left corner.
 	 */
 	int bar = sx >= TOGGLE + 8;
+
+	g_bar = bar;
 	float tx = bar ? sx * 0.5f : sx + TOGGLE_MARGIN + TOGGLE * 0.5f;
 	float ty = sy + (bar ? BAR_TOP : TOGGLE_MARGIN) + TOGGLE * 0.5f;
 	add(C_TOGGLE, 0, GFX_TOUCH_BUTTON, GFX_SYM_PAD, NULL, tx, ty,
@@ -549,12 +613,16 @@ static void layout(SDL_Window *win, int controls)
 		    g_editing ? GFX_SYM_UNLOCK : GFX_SYM_LOCK, NULL,
 		    bar ? tx : tx + TOGGLE + 10, bar ? ty + TOGGLE + 10 : ty,
 		    TOGGLE * 0.5f, TOGGLE * 0.5f);
-	/* Config > Gamepad past the lock, hidden with the rest. */
-	if (!stick_only)
-		add(C_PADCFG, 0, GFX_TOUCH_BUTTON, GFX_SYM_NONE, "Pad",
-		    bar ? tx : tx + 2 * (TOGGLE + 10),
-		    bar ? ty + 2 * (TOGGLE + 10) : ty, TOGGLE * 0.5f,
-		    TOGGLE * 0.5f);
+	/*
+	 * Between the controller and the touch menus. In a phone's bar it goes
+	 * at the bottom: a camera cutout covers the middle.
+	 */
+	if (!lobby && !g_editing && mods_find("touch") >= 0)
+		add(C_STYLE, 0, GFX_TOUCH_BUTTON, GFX_SYM_NONE,
+		    touch_mods_on() ? "Pad" : "Touch",
+		    bar ? tx : tx + (stick_only ? 1 : 2) * (TOGGLE + 10),
+		    bar ? (float)h - BAR_TOP - TOGGLE * 0.5f : ty,
+		    TOGGLE * 0.5f, TOGGLE * 0.5f);
 	/*
 	 * Group positions. On a phone: the top row along the top, the D-pad
 	 * upper left, the stick and face buttons in the lower corners. On a
@@ -565,7 +633,7 @@ static void layout(SDL_Window *win, int controls)
 		sx +
 		(bar ? 0.0f :
 		       3 * TOGGLE + 20 +
-				 TOGGLE_MARGIN); /* the top row right of an iPad's toggle, lock and Pad */
+				 TOGGLE_MARGIN); /* right of an iPad's bar */
 	float top = sy + PILL_H + 10.0f;
 	float fx, fy, dx, dy, ly, l2x, l1x, ry, r2x, r1x, sel_y;
 	if (sh > 600) {
@@ -588,6 +656,9 @@ static void layout(SDL_Window *win, int controls)
 		l2x = left + 16 + PILL_W, l1x = left + 28 + 3 * PILL_W;
 		r2x = sx + sw - 16 - PILL_W, r1x = sx + sw - 28 - 3 * PILL_W;
 	}
+	padset_get(&g_set);
+	if (lobby) /* the sign-in screens need every button */
+		memset(&g_set, 0, sizeof(g_set));
 	if (stick_only)
 		goto placed;
 	/* Hidden while a mod replaces them. */
@@ -595,13 +666,14 @@ static void layout(SDL_Window *win, int controls)
 	    face = !mods_blocks(MOD_BLOCK_FACE_BUTTONS) || lobby,
 	    menu = !mods_blocks(MOD_BLOCK_MAIN_MENU);
 	g_group = G_LEFT;
-	if (palettes)
+	if (palettes && wanted(PAD_L2))
 		add(C_TRIGGER, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, GFX_TOUCH_PILL, 0,
 		    "L2", l2x, ly, PILL_W, PILL_H);
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, GFX_TOUCH_PILL, 0, "L1",
-	    l1x, ly, PILL_W, PILL_H);
+	if (wanted(PAD_L1))
+		add(C_BUTTON, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, GFX_TOUCH_PILL,
+		    0, "L1", l1x, ly, PILL_W, PILL_H);
 	g_group = G_RIGHT;
-	if (palettes)
+	if (palettes && wanted(PAD_R2))
 		add(C_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, GFX_TOUCH_PILL,
 		    0, "R2", r2x, ry, PILL_W, PILL_H);
 	/*
@@ -612,40 +684,40 @@ static void layout(SDL_Window *win, int controls)
 	if (mods_blocks(MOD_BLOCK_PARTY_LIST) && sh <= 600)
 		r1x = menu ? sx + sw * 0.5f + 88 + PILL_W :
 			     l1x + 2 * PILL_W + 12;
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, GFX_TOUCH_PILL, 0,
-	    "R1", r1x, ry, PILL_W, PILL_H);
+	if (wanted(PAD_R1))
+		add(C_BUTTON, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, GFX_TOUCH_PILL,
+		    0, "R1", r1x, ry, PILL_W, PILL_H);
 	/* the main menu mod has Hide Menus and Log Out */
 	g_group = G_MENU;
-	if (menu) {
+	if (menu && wanted(PAD_SELECT))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_BACK, GFX_TOUCH_PILL, 0,
 		    "SELECT", sx + sw * 0.5f - 44, sel_y, 36, PILL_H);
+	if (menu && wanted(PAD_START))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_START, GFX_TOUCH_PILL, 0,
 		    "START", sx + sw * 0.5f + 44, sel_y, 36, PILL_H);
-	}
 	/* the face buttons, Target above them */
 	g_group = G_FACE;
-	if (face) {
+	if (face && wanted(PAD_TRIANGLE))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_NORTH, GFX_TOUCH_BUTTON,
 		    GFX_SYM_TRIANGLE, NULL, fx, fy - FACE_GAP, FACE, FACE);
+	if (face && wanted(PAD_TARGET))
 		add(C_KEY, SDL_SCANCODE_F8, GFX_TOUCH_PILL, 0, "Target", fx,
 		    fy - FACE_GAP - FACE - 10 - PILL_H, 34, PILL_H);
+	if (face && wanted(PAD_CROSS))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_SOUTH, GFX_TOUCH_BUTTON,
 		    GFX_SYM_CROSS, NULL, fx, fy + FACE_GAP, FACE, FACE);
+	if (face && wanted(PAD_SQUARE))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_WEST, GFX_TOUCH_BUTTON,
 		    GFX_SYM_SQUARE, NULL, fx - FACE_GAP, fy, FACE, FACE);
+	if (face && wanted(PAD_CIRCLE))
 		add(C_BUTTON, SDL_GAMEPAD_BUTTON_EAST, GFX_TOUCH_BUTTON,
 		    GFX_SYM_CIRCLE, NULL, fx + FACE_GAP, fy, FACE, FACE);
-	}
 	/* the D-pad, above the stick's place */
 	g_group = G_DPAD;
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_UP, GFX_TOUCH_BUTTON, GFX_SYM_UP,
-	    NULL, dx, dy - DPAD_GAP, DPAD, DPAD);
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_DOWN, GFX_TOUCH_BUTTON,
-	    GFX_SYM_DOWN, NULL, dx, dy + DPAD_GAP, DPAD, DPAD);
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_LEFT, GFX_TOUCH_BUTTON,
-	    GFX_SYM_LEFT, NULL, dx - DPAD_GAP, dy, DPAD, DPAD);
-	add(C_BUTTON, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, GFX_TOUCH_BUTTON,
-	    GFX_SYM_RIGHT, NULL, dx + DPAD_GAP, dy, DPAD, DPAD);
+	if (wanted(PAD_DPAD))
+		add_dpad(dx, dy);
+	if (!lobby)
+		add_extras(dx, dy, fx, fy);
 placed:
 	/* Apply the player's moves, kept on screen. */
 	for (int i = 0; i < g_nctl; ++i) {
@@ -677,12 +749,17 @@ placed:
 	if (sh <= 600)
 		gameui_compass_spot_set((g_stick_x + STICK + 8 - sx) / sw,
 					(sh - 6) / sh);
-	if (g_editing) /* Reset and Done, in the middle */
-	{
+	/* Reset, Setup and Done, in the middle */
+	if (g_editing) {
 		g_group = G_NONE;
-		add(C_RESET, 0, GFX_TOUCH_PILL, 0, "Reset", sx + sw * 0.5f - 48,
-		    sy + sh * 0.5f, 40, 18);
-		add(C_DONE, 0, GFX_TOUCH_PILL, 0, "Done", sx + sw * 0.5f + 48,
+		float side = lobby ? 48 : 92;
+
+		add(C_RESET, 0, GFX_TOUCH_PILL, 0, "Reset",
+		    sx + sw * 0.5f - side, sy + sh * 0.5f, 40, 18);
+		if (!lobby)
+			add(C_SETUP, 0, GFX_TOUCH_PILL, 0, "Setup",
+			    sx + sw * 0.5f, sy + sh * 0.5f, 40, 18);
+		add(C_DONE, 0, GFX_TOUCH_PILL, 0, "Done", sx + sw * 0.5f + side,
 		    sy + sh * 0.5f, 40, 18);
 	}
 }
@@ -710,16 +787,41 @@ static int group_at(float x, float y)
 	return dx * dx + dy * dy <= STICK * STICK ? G_STICK : G_NONE;
 }
 
+/*
+ * 1 while a mod's sheet covers the control. The sheet's own keys are in
+ * the corner, so only buttons in a phone's black bar stay.
+ */
+static int covered(const Control *c)
+{
+	return (c->group || !g_bar) && !g_editing && mods_sheet_up();
+}
+
 static int hit(float x, float y)
 {
 	for (int i = 0; i < g_nctl; ++i) {
 		const Control *c = &g_ctl[i];
+
+		if (covered(c))
+			continue;
 		float slop = 6.0f; /* a little past the edge still counts */
 		if (fabsf(x - c->x) <= c->hw + slop &&
 		    fabsf(y - c->y) <= c->hh + slop)
 			return i;
 	}
 	return -1;
+}
+
+float touch_corner(void)
+{
+	float r = 0;
+
+	SDL_LockMutex(g_lock);
+	for (int i = 0; !g_bar && g_safe.w > 0 && i < g_nctl; ++i)
+		if (!g_ctl[i].group)
+			r = SDL_max(r, (g_ctl[i].x + g_ctl[i].hw - g_safe.x) /
+					       g_safe.w);
+	SDL_UnlockMutex(g_lock);
+	return r;
 }
 
 /* The stick floats from around its rest spot, wherever it was moved. */
@@ -776,6 +878,99 @@ static void apply(const Control *c, int down)
 			  down ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
 }
 
+/* A PadKey on our pad, down or up. */
+static void press_key(int key, int down)
+{
+	static const uint8_t BUTTON[PAD_KEYS] = {
+		[PAD_L1] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+		[PAD_L3] = SDL_GAMEPAD_BUTTON_LEFT_STICK,
+		[PAD_R1] = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+		[PAD_R3] = SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+		[PAD_SELECT] = SDL_GAMEPAD_BUTTON_BACK,
+		[PAD_START] = SDL_GAMEPAD_BUTTON_START,
+		[PAD_TRIANGLE] = SDL_GAMEPAD_BUTTON_NORTH,
+		[PAD_CIRCLE] = SDL_GAMEPAD_BUTTON_EAST,
+		[PAD_CROSS] = SDL_GAMEPAD_BUTTON_SOUTH,
+		[PAD_SQUARE] = SDL_GAMEPAD_BUTTON_WEST,
+		[PAD_UP] = SDL_GAMEPAD_BUTTON_DPAD_UP,
+		[PAD_DOWN] = SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+		[PAD_LEFT] = SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+		[PAD_RIGHT] = SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+	};
+	Control c = { .ctl = C_BUTTON };
+
+	if (key <= PAD_NONE || key >= PAD_KEYS)
+		return;
+	if (key == PAD_L2 || key == PAD_R2) {
+		c.ctl = C_TRIGGER;
+		c.btn = key == PAD_L2 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER :
+					SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+	} else {
+		c.btn = BUTTON[key];
+	}
+	apply(&c, down);
+}
+
+/*
+ * A shortcut's buttons go down one at a time, each seen by the game before
+ * the next: a macro needs its palette open before the button. They come up
+ * in reverse. A quick tap still plays all of it.
+ */
+static struct {
+	int held, active;
+	int down; /* how many are down */
+	uint8_t key[PAD_CUT_KEYS]; /* as they were at the press */
+	int frame;
+	Uint64 at;
+} g_cut[PAD_CUTS];
+
+static void cut_press(int i, int down)
+{
+	g_cut[i].held = down;
+	if (!down || g_cut[i].active)
+		return;
+	g_cut[i].active = 1;
+	g_cut[i].down = 0;
+	g_cut[i].at = 0;
+	memcpy(g_cut[i].key, g_set.cut[i].key, sizeof(g_cut[i].key));
+}
+
+/* Each game frame (g_lock held). */
+static void cuts_step(void)
+{
+	for (int i = 0; i < PAD_CUTS; ++i) {
+		int n = 0;
+
+		if (!g_cut[i].active ||
+		    (g_cut[i].at && !seen(g_cut[i].frame, g_cut[i].at)))
+			continue;
+		if (g_cut[i].active == 1) {
+			while (g_cut[i].down < PAD_CUT_KEYS &&
+			       !g_cut[i].key[g_cut[i].down])
+				++g_cut[i].down;
+			n = g_cut[i].down < PAD_CUT_KEYS;
+			if (n)
+				press_key(g_cut[i].key[g_cut[i].down++], 1);
+			else if (!g_cut[i].held)
+				g_cut[i].active = 2; /* all down: let go */
+		}
+		if (g_cut[i].active == 2) {
+			while (g_cut[i].down &&
+			       !g_cut[i].key[g_cut[i].down - 1])
+				--g_cut[i].down;
+			n = g_cut[i].down > 0;
+			if (n)
+				press_key(g_cut[i].key[--g_cut[i].down], 0);
+			else
+				g_cut[i].active = 0;
+		}
+		if (n) {
+			g_cut[i].frame = SDL_GetAtomicInt(&g_frames);
+			g_cut[i].at = SDL_GetTicks();
+		}
+	}
+}
+
 typedef struct {
 	Control c; /* a copy: the layout may be rebuilt since */
 	int frame; /* g_frames at the press */
@@ -800,6 +995,11 @@ static Uint32 SDLCALL release_later(void *release, SDL_TimerID timer,
 static void press(int i, int down, SDL_WindowID window)
 {
 	const Control *c = &g_ctl[i];
+
+	if (c->ctl == C_CUT) {
+		cut_press(c->btn, down);
+		return;
+	}
 	if (c->ctl != C_KEY && c->ctl != C_BUTTON && c->ctl != C_TRIGGER)
 		return;
 	g_key_window = window;
@@ -860,12 +1060,15 @@ static void finger_down(const SDL_TouchFingerEvent *e, float x, float y, int w,
 	Finger *f = finger(0);
 	if (!f)
 		return;
-	if (!g_editing && mod_pointer(e->fingerID, MOD_DOWN, x, y)) {
+	int i = hit(x, y);
+	/* the way back to the controller works over a mod's prompt too */
+	int style = i >= 0 && g_ctl[i].ctl == C_STYLE;
+
+	if (!g_editing && !style && mod_pointer(e->fingerID, MOD_DOWN, x, y)) {
 		*f = (Finger){ e->fingerID, -1,		  C_MOD, x, y, x,
 			       y,	    e->timestamp, 0,	 0, 0 };
 		return;
 	}
-	int i = hit(x, y);
 	*f =
 		(Finger){ e->fingerID,	i, C_NONE, x, y, x, y,
 			  e->timestamp, 0, 0,	   0 };
@@ -927,13 +1130,21 @@ static void finger_up(const SDL_TouchFingerEvent *e, Finger *f, float x,
 			g_editing = 1, g_hidden = 0;
 		else
 			g_hidden = !g_hidden;
-		memset(f, 0, sizeof *f);
+		memset(f, 0, sizeof(*f));
 		refresh(SDL_GetWindowFromID(e->windowID));
 		return;
 	}
-	if (f->what == C_PADCFG && over && !g_editing) {
-		modern_open_gamepad();
-		memset(f, 0, sizeof *f);
+	if (f->what == C_STYLE && over) {
+		SDL_SetAtomicInt(&g_ask_style, touch_mods_on() ? 1 : 2);
+		memset(f, 0, sizeof(*f));
+		return;
+	}
+	if (f->what == C_SETUP && over) {
+		g_editing = 0;
+		save_layout();
+		SDL_SetAtomicInt(&g_ask_setup, 1);
+		memset(f, 0, sizeof(*f));
+		refresh(SDL_GetWindowFromID(e->windowID));
 		return;
 	}
 	if (f->what == C_LOCK &&
@@ -942,7 +1153,7 @@ static void finger_up(const SDL_TouchFingerEvent *e, Finger *f, float x,
 		if (g_editing)
 			save_layout();
 		g_editing = !g_editing;
-		memset(f, 0, sizeof *f);
+		memset(f, 0, sizeof(*f));
 		refresh(SDL_GetWindowFromID(e->windowID));
 		return;
 	}
@@ -953,12 +1164,12 @@ static void finger_up(const SDL_TouchFingerEvent *e, Finger *f, float x,
 		if (f->what == C_DONE)
 			g_editing = 0;
 		save_layout();
-		memset(f, 0, sizeof *f);
+		memset(f, 0, sizeof(*f));
 		refresh(SDL_GetWindowFromID(e->windowID));
 		return;
 	}
 	if (g_editing) {
-		memset(f, 0, sizeof *f);
+		memset(f, 0, sizeof(*f));
 		return;
 	}
 	if (f->ctl >= 0)
@@ -972,7 +1183,7 @@ static void finger_up(const SDL_TouchFingerEvent *e, Finger *f, float x,
 		 fabsf(x - f->x0) >= FLICK &&
 		 fabsf(x - f->x0) > 2 * fabsf(y - f->y0))
 		g_swipe = x > f->x0 ? 1 : -1;
-	memset(f, 0, sizeof *f);
+	memset(f, 0, sizeof(*f));
 	sticks();
 }
 
@@ -1149,8 +1360,12 @@ static void draw(void)
 	float fade = focus && SDL_ScreenKeyboardShown(focus) ? 0.15f : 1.0f;
 	for (int i = 0; i < g_nctl && n < GFX_TOUCH_MAX - 2; ++i) {
 		const Control *c = &g_ctl[i];
+
+		if (covered(c))
+			continue;
 		GfxTouchShape *t = &s[n++];
-		memset(t, 0, sizeof *t);
+
+		memset(t, 0, sizeof(*t));
 		t->x = c->x * d, t->y = c->y * d, t->hw = c->hw * d,
 		t->hh = c->hh * d;
 		t->kind = c->kind, t->sym = c->sym,
@@ -1163,8 +1378,7 @@ static void draw(void)
 		if (c->label)
 			snprintf(t->label, sizeof t->label, "%s", c->label);
 	}
-	/* a mod's sheet covers the stick's corner and takes its presses */
-	if (g_shown && !(touch_mods_on() && mods_sheet_up())) {
+	if (g_shown && (g_editing || !mods_sheet_up())) {
 		/* Stick: at the thumb while held, else at rest, fainter. */
 		float bx = stick ? stick->x0 : g_stick_x,
 		      by = stick ? stick->y0 : g_stick_y, kx = bx, ky = by;
@@ -1208,8 +1422,8 @@ static void refresh(SDL_Window *win)
 	if (show != g_shown) {
 		g_shown = show;
 		if (!show)
-			memset(g_fingers, 0, sizeof g_fingers), sticks(),
-				pad_release();
+			memset(g_fingers, 0, sizeof(g_fingers)), sticks(),
+				pad_release(), memset(g_cut, 0, sizeof(g_cut));
 		input_prefer_pad(show ? (uint32_t)g_vid : 0);
 		fprintf(stderr, "[touch] controls %s\n",
 			show	 ? "on" :
@@ -1240,6 +1454,22 @@ static void raise_swipe(int dir)
 		xi_raise(&e);
 }
 
+void touch_arrange(void)
+{
+	SDL_SetAtomicInt(&g_ask_arrange, 1);
+}
+
+/* What the fingers asked for that only the game's thread may do. */
+static void answer(void)
+{
+	int style = SDL_SetAtomicInt(&g_ask_style, 0);
+
+	if (style)
+		mods_want(mods_find("touch"), style == 2);
+	if (SDL_SetAtomicInt(&g_ask_setup, 0))
+		padpage_show();
+}
+
 void touch_frame(int in_game)
 {
 	static int frames;
@@ -1249,7 +1479,11 @@ void touch_frame(int in_game)
 	SDL_SetAtomicInt(&g_lobby, xi_game_login_status() == 0);
 	if (!g_lock)
 		return;
+	answer();
 	SDL_LockMutex(g_lock);
+	cuts_step();
+	if (SDL_SetAtomicInt(&g_ask_arrange, 0))
+		g_editing = 1, g_hidden = 0;
 	if (frames++ % 30 == 0)
 		refresh(SDL_GetKeyboardFocus());
 	else

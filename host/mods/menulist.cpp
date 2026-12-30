@@ -320,6 +320,19 @@ float range(MenuList *l, ImDrawList *dl, const MenuRow *r, int row, float x,
 	return mx - gap - vw;
 }
 
+/* A value in words between - and +, which go round. */
+float stepper(MenuList *l, ImDrawList *dl, const MenuRow *r, int row, float x,
+	      float cy)
+{
+	float s = P(l, STEP), w = P(l, BAR_W), left = x - 2 * s - w;
+
+	step_key(l, dl, ImVec2(x - s, cy - s / 2), true, row, 1, r->grey);
+	step_key(l, dl, ImVec2(left, cy - s / 2), false, row, 0, r->grey);
+	caps(dl, l, ImVec2(left + s, cy - text_h(l, 11) / 2), w,
+	     r->grey ? FAINT : INK, r->tag ? r->tag : "", true);
+	return left;
+}
+
 /* R, G and B with - and +, then OK, across the whole row. */
 void rgb(MenuList *l, ImDrawList *dl, const MenuRow *r, int row, ImVec2 a,
 	 float x, float cy)
@@ -400,6 +413,8 @@ float row_end(MenuList *l, ImDrawList *dl, const MenuRow *r, int row, float x,
 	}
 	case MENU_END_RANGE:
 		return range(l, dl, r, row, x, cy);
+	case MENU_END_STEP:
+		return stepper(l, dl, r, row, x, cy);
 	case MENU_END_TAG: {
 		float tw = caps_w(l, r->tag ? r->tag : ""), cx = x;
 

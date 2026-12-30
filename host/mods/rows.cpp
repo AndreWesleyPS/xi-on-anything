@@ -73,6 +73,7 @@ struct Spot {
 };
 
 struct St {
+	const char *hidden;
 	bool labels;
 	char no_mounts[LABEL], cancel[LABEL], pass_all[LABEL * 2];
 	struct rows r;
@@ -172,6 +173,12 @@ void make_names(void)
 	S.names_sub = S.r.sub;
 }
 
+/* The windows each menu's card covers, in enum rows_kind's order. */
+const char *const HIDE[] = {
+	NULL,	   "loot,lootope", "mount",  "evitem",	 "itemctrl", "query",
+	"mogdoor", "roomlist",	   "olstat", "mnstorag", "levelsyn",
+};
+
 void frame(void)
 {
 	bool modal;
@@ -196,6 +203,7 @@ void frame(void)
 		rows_back(&S.r);
 		S.wait = 0;
 	}
+	mod_hide(S.hidden, HIDE[S.r.kind]);
 	modal = S.r.kind != ROWS_NONE;
 	if (modal != S.modal) {
 		S.modal = modal;
@@ -206,6 +214,8 @@ void frame(void)
 
 void on(int up)
 {
+	if (!up)
+		mod_hide(S.hidden, NULL);
 	if (!up && S.modal) {
 		S.modal = false;
 		mods_modal(&MOD_ROWS, 0);

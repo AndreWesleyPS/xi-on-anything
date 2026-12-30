@@ -114,7 +114,8 @@ closes the window.
 The desktop launcher has the same switches: Addons > Mods. It reads the list
 from `host64 --features`, so it always matches the client it runs. It also
 lists the parts of the touch UI. The switches are for every account, and cannot
-be changed there while a game runs.
+be changed there while a game runs. The phone launcher has them in its Mods
+tab.
 
 ### Touch UI
 
@@ -122,6 +123,12 @@ The touch controls and menus (`host/mods`) are one mod, `touch`, off by
 default. Its settings window has a switch for each part, `[touch] <part>=1|0`
 in `mods.cfg`. Turning the mod on brings the parts that are picked, or all of
 them when none is. Turning the last part off turns the mod off.
+
+No menu of the original game shows while the mod is on. Most have a screen
+of their own. `windows.cpp` shows any other as a plain card, with the rows
+and words the game gives that window (`winio.c`). `XI_MODS_WINLOG=1` logs
+what it reads. A window that must stay as the game draws it, such as the
+Conquest map, goes in the `KEEP` list there.
 
 ## Game sites
 
@@ -158,6 +165,10 @@ A mod that draws its own interface in place of the game's uses:
   it runs but nothing it draws shows. A hidden window keeps its logic and
   takes keys, and the pointer passes through it. `FFXI_WINDOW_NAMES=1` logs
   the names. `FFXI_HIDE_WINDOWS=compass,logwindo` hides some without a mod.
+- **skin** (`skin.h`): draw the game's own interface yourself, quad by quad.
+  The renderer shows the mod each quad of a sheet it asked for, and the mod
+  swaps the art, moves it, or drops it and draws its own glyphs and shapes
+  in the same place. `mods/hdui` works this way.
 - **draw layers** (`draw.h`): a draw step goes under everything the addons
   draw, with their drawing, or over their windows (a pointer).
 - **claims** (`claims.h`): one owner for the cursor (the game's and the

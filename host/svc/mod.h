@@ -32,6 +32,7 @@
 #include "panel.h"
 #include "peers.h"
 #include "res.h"
+#include "skin.h"
 #include "undo.h"
 #include "xi.h"
 

@@ -69,7 +69,6 @@ enum {
 	/* string misses asked of the game's cache per pass */
 	ASKS = 6,
 	CACHE = 1024,
-	EV_OPTION = 8,
 	VT_INPUT = 0x18,
 	MAX_ROWS = 512,
 };
@@ -338,21 +337,6 @@ int eio_shut_options(void)
 	g_tab_live = 0;
 	shut("menu    abisortw");
 	return 1;
-#else
-	return 0;
-#endif
-}
-
-int eio_options(void)
-{
-#if defined(EMOTE)
-	uint32_t o = list();
-
-	if (!o || !rd32(o + O_WINDOW))
-		return 0;
-	/* the options need the sort tab, shut while ours showed */
-	mods_emote_list();
-	return input(o, EV_OPTION);
 #else
 	return 0;
 #endif
