@@ -49,6 +49,7 @@
 #include "pads_wii.h"
 #include "plat.h"
 #include "runtime.h"
+#include "usb_kbd.h"
 #include "wii_wide.h"
 #if __has_include("build.h")
 /* FFXI_MOUSE_CURSOR, FFXI_UI_RECT: the game's cursor, per build. */
@@ -706,19 +707,16 @@ bool SDL_GetDisplayUsableBounds(SDL_DisplayID id, SDL_Rect *r)
 	return SDL_GetDisplayBounds(id, r);
 }
 
-/* The mouse is the Remote's pointer. No keyboard. */
+/* The mouse is the Remote's pointer. */
 static pthread_mutex_t g_mlock = PTHREAD_MUTEX_INITIALIZER;
 static float g_mx, g_my;
 static SDL_MouseButtonFlags g_mbuttons;
 static bool g_keystate[SDL_SCANCODE_COUNT];
 
-/* No keyboard, so no key has a name. */
 SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode sc, SDL_Keymod mod, bool event)
 {
-	(void)sc;
-	(void)mod;
 	(void)event;
-	return SDLK_UNKNOWN;
+	return xi_keys_code(sc, mod);
 }
 
 const bool *SDL_GetKeyboardState(int *numkeys)
@@ -735,7 +733,11 @@ bool SDL_OpenURL(const char *url)
 
 SDL_Keymod SDL_GetModState(void)
 {
-	return 0;
+#ifdef __wii__
+	return xi_usb_kbd_mod();
+#else
+	return SDL_KMOD_NONE;
+#endif
 }
 
 SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y)
@@ -1105,6 +1107,37 @@ static void pad_poll(void)
 		mouse_wheel(out.wheel);
 	pad_cost();
 }
+
+/* The USB keyboard's keys, and the text they type. */
+static void key_poll(void)
+{
+	const uint32_t now = (uint32_t)SDL_GetTicks();
+	struct XiKeyEvent k;
+
+	while (xi_usb_kbd_next(now, &k)) {
+		SDL_Event e;
+
+		g_keystate[k.scancode] = k.down != 0;
+		memset(&e, 0, sizeof(e));
+		e.type = k.down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+		e.key.windowID = WINDOW_ID;
+		e.key.scancode = (SDL_Scancode)k.scancode;
+		e.key.key = xi_keys_code(k.scancode, k.mod);
+		e.key.mod = k.mod;
+		e.key.down = k.down != 0;
+		e.key.repeat = k.repeat != 0;
+		push(&e);
+		if (!k.text)
+			continue;
+		const char text[2] = { k.text, 0 };
+
+		memset(&e, 0, sizeof(e));
+		e.type = SDL_EVENT_TEXT_INPUT;
+		e.text.windowID = WINDOW_ID;
+		e.text.text = text;
+		push(&e);
+	}
+}
 #endif
 
 /*
@@ -1116,6 +1149,7 @@ static void poll_input(void)
 #ifdef __wii__
 	xi_wii_exit_point();
 	pad_poll();
+	key_poll();
 #endif
 	audio_report();
 }

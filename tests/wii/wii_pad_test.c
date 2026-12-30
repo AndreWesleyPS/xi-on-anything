@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "usb_keys.h"
 #include "wii_pad.h"
 #include "wii_wide.h"
 
@@ -642,6 +643,133 @@ static void cursor(void)
 	CHECK(pos == 0);
 }
 
+static void key_report(struct XiKeys *k, uint8_t mods, uint8_t a, uint8_t b)
+{
+	const uint8_t rep[XI_KEYS_REPORT] = { mods, 0, a, b };
+
+	xi_keys_report(k, rep);
+}
+
+/* The next event at `now`, or a scancode of -1. */
+static struct XiKeyEvent key_next(struct XiKeys *k, uint32_t now)
+{
+	struct XiKeyEvent e;
+
+	memset(&e, 0, sizeof(e));
+	if (!xi_keys_next(k, now, &e))
+		e.scancode = -1;
+	return e;
+}
+
+/* Types a key with these modifiers and gives the character. */
+static char key_types(uint8_t mods, int locks, uint8_t key)
+{
+	static struct XiKeys k;
+	struct XiKeyEvent e;
+	char c = 0;
+
+	memset(&k, 0, sizeof(k));
+	k.caps = locks & 1;
+	k.num_off = locks >> 1 & 1;
+	key_report(&k, mods, key, 0);
+	while ((e = key_next(&k, 1000)).scancode >= 0)
+		if (e.text)
+			c = e.text;
+	return c;
+}
+
+static void usb_keys(void)
+{
+	static struct XiKeys k;
+	struct XiKeyEvent e;
+	static const char row[] = "-=[]\\\\;'`,./", up[] = "_+{}||:\"~<>?";
+
+	/* The characters, plain and with Shift. */
+	for (int i = 0; i < 26; ++i) {
+		CHECK(key_types(0, 0, (uint8_t)(4 + i)) == 'a' + i);
+		CHECK(key_types(0x02, 0, (uint8_t)(4 + i)) == 'A' + i);
+		CHECK(key_types(0, 1, (uint8_t)(4 + i)) == 'A' + i);
+		CHECK(key_types(0x20, 1, (uint8_t)(4 + i)) == 'a' + i);
+	}
+	for (int i = 0; i < 10; ++i) {
+		CHECK(key_types(0, 1, (uint8_t)(30 + i)) == "1234567890"[i]);
+		CHECK(key_types(0x02, 0, (uint8_t)(30 + i)) == "!@#$%^&*()"[i]);
+		CHECK(key_types(0, 0, (uint8_t)(89 + i)) == "1234567890"[i]);
+		CHECK(key_types(0, 2, (uint8_t)(89 + i)) == 0);
+	}
+	for (int i = 0; i < 12; ++i) {
+		CHECK(key_types(0, 0, (uint8_t)(45 + i)) == row[i]);
+		CHECK(key_types(0x02, 0, (uint8_t)(45 + i)) == up[i]);
+	}
+	CHECK(key_types(0, 0, SDL_SCANCODE_SPACE) == ' ');
+	CHECK(key_types(0, 0, SDL_SCANCODE_KP_PLUS) == '+');
+	CHECK(key_types(0, 0, SDL_SCANCODE_KP_PERIOD) == '.');
+	/* No character: Enter, Escape, F1, an arrow, Ctrl+1 and Alt+1. */
+	CHECK(!key_types(0, 0, SDL_SCANCODE_RETURN));
+	CHECK(!key_types(0, 0, SDL_SCANCODE_KP_ENTER));
+	CHECK(!key_types(0, 0, SDL_SCANCODE_ESCAPE));
+	CHECK(!key_types(0, 0, SDL_SCANCODE_F1));
+	CHECK(!key_types(0, 0, SDL_SCANCODE_UP));
+	CHECK(!key_types(0x01, 0, SDL_SCANCODE_1));
+	CHECK(!key_types(0x40, 0, SDL_SCANCODE_1));
+	CHECK(xi_keys_code(SDL_SCANCODE_RETURN, SDL_KMOD_NONE) == SDLK_RETURN);
+	CHECK(xi_keys_code(SDL_SCANCODE_F5, SDL_KMOD_NONE) == SDLK_F5);
+	CHECK(xi_keys_code(SDL_SCANCODE_KP_1, SDL_KMOD_NUM) == SDLK_KP_1);
+	CHECK(xi_keys_code(SDL_SCANCODE_A, SDL_KMOD_NONE) == SDLK_A);
+
+	/* A tap shorter than a frame stays down for the game to see. */
+	memset(&k, 0, sizeof(k));
+	key_report(&k, 0, SDL_SCANCODE_A, 0);
+	key_report(&k, 0, 0, 0);
+	e = key_next(&k, 5000);
+	CHECK(e.scancode == SDL_SCANCODE_A && e.down && !e.repeat);
+	CHECK(key_next(&k, 5010).scancode < 0);
+	e = key_next(&k, 5000 + XI_KEYS_HOLD_MS);
+	CHECK(e.scancode == SDL_SCANCODE_A && !e.down && !e.text);
+	CHECK(key_next(&k, 9000).scancode < 0);
+
+	/* Two keys that overlap keep their order. */
+	key_report(&k, 0, SDL_SCANCODE_H, 0);
+	key_report(&k, 0, SDL_SCANCODE_H, SDL_SCANCODE_I);
+	key_report(&k, 0, SDL_SCANCODE_I, 0);
+	CHECK(key_next(&k, 10000).text == 'h');
+	CHECK(key_next(&k, 10000).text == 'i');
+	CHECK(key_next(&k, 10100).scancode == SDL_SCANCODE_H);
+
+	/* The held key repeats, once for a long frame, and stops. */
+	CHECK(key_next(&k, 10300).scancode < 0);
+	e = key_next(&k, 12000);
+	CHECK(e.text == 'i' && e.repeat && e.down);
+	CHECK(key_next(&k, 12000).scancode < 0);
+	CHECK(key_next(&k, 12000 + XI_KEYS_EVERY_MS).repeat);
+	/* Too many keys at once tells nothing. */
+	key_report(&k, 0, 1, 1);
+	CHECK(k.head == k.tail);
+	/* Unplugged: every key comes up. */
+	key_report(&k, 0, 0, 0);
+	e = key_next(&k, 12500);
+	CHECK(e.scancode == SDL_SCANCODE_I && !e.down);
+	CHECK(key_next(&k, 20000).scancode < 0);
+
+	/* Ctrl is held for the key after it, and does not repeat. */
+	key_report(&k, 0x01, 0, 0);
+	key_report(&k, 0x01, SDL_SCANCODE_1, 0);
+	e = key_next(&k, 21000);
+	CHECK(e.scancode == SDL_SCANCODE_LCTRL && e.down);
+	e = key_next(&k, 21000);
+	CHECK(e.scancode == SDL_SCANCODE_1 && (e.mod & SDL_KMOD_CTRL));
+	CHECK(xi_keys_mod(&k) & SDL_KMOD_LCTRL);
+	key_report(&k, 0, 0, 0);
+	while (key_next(&k, 22000).scancode >= 0)
+		;
+	CHECK(!(xi_keys_mod(&k) & SDL_KMOD_CTRL) && !k.repeat);
+
+	/* A full queue drops keys and stays whole. */
+	for (int i = 0; i < 400; ++i)
+		key_report(&k, 0, i & 1 ? 0 : SDL_SCANCODE_A, 0);
+	CHECK(k.tail - k.head == XI_KEYS_QUEUE);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 3 && !strcmp(argv[1], "wide")) {
@@ -682,6 +810,7 @@ int main(int argc, char **argv)
 		return got == want ? 0 : 1;
 	}
 	buttons();
+	usb_keys();
 	nunchuk();
 	sticks();
 	pointer();

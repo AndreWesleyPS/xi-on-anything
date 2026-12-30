@@ -211,6 +211,7 @@
 #include "gxworld.h"
 #ifdef GEKKO
 #include "page_fetch.h"
+#include "usb_kbd.h"
 #endif
 #include "gxzone.h"
 #include "host_wii.h"
@@ -3574,6 +3575,7 @@ int main(int argc, char **argv)
 	gxzone_setup();
 #ifdef GEKKO
 	xi_page_fetch_start();
+	xi_usb_kbd_start();
 #endif
 	{
 		/* rt_lookup_any keeps the thunks' targets. */

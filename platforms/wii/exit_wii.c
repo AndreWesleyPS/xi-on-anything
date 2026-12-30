@@ -47,6 +47,8 @@ int xi_wii_exit_old(void)
 	return g_old;
 }
 
+void (*xi_wii_exit_keyboard)(void);
+
 int xi_wii_exiting(void)
 {
 	return __atomic_load_n(&g_exiting, __ATOMIC_RELAXED);

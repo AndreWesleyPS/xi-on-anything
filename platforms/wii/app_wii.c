@@ -1505,6 +1505,12 @@ static void log_close_body(void *arg)
  * its lock under them.
  */
 static char g_card_note[240];
+static void kbd_close_body(void *arg)
+{
+	(void)arg;
+	xi_wii_exit_keyboard();
+}
+
 static void card_close_body(void *arg)
 {
 	(void)arg;
@@ -1586,6 +1592,8 @@ static void finish_new(int code, int wait_button)
 		 pager ? "held" : "not taken in 2 s");
 	xi_wii_exit_stage(XI_EXIT_QUIESCE,
 			  quiet && pager ? XI_EXIT_OK : XI_EXIT_WARN, note);
+	if (xi_wii_exit_keyboard)
+		xi_wii_bounded(kbd_close_body, NULL, 500);
 	/*
 	 * From here this thread's lines go to the stream and the UART at once,
 	 * and to the card's log just before its close.

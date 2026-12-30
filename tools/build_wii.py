@@ -893,7 +893,7 @@ GAME_WII = [
     f'{PLAT}/{f}'
     for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c', 'net_wii.c',
               'mbedtls_wii.c', 'fastsqrt.c', 'crash_dump.c',
-              'play_profile.c', 'page_fetch.c',
+              'play_profile.c', 'page_fetch.c', 'usb_kbd.c',
               'tests/wii_pager_test.c')
 ] + ['runtime/portable/memsites.c']
 # Wii-only GX drawing of the zone and the characters (host/*.inc come in

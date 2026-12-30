@@ -47,6 +47,9 @@ int xi_wii_exit_is_exempt(lwp_t t);
 int xi_wii_exit_parkable(void); /* the calling thread would be parked now */
 /* parks the calling thread for ever when it is parkable */
 void xi_wii_exit_point(void);
+
+/* Closes the USB keyboard (usb_kbd.c sets it), or NULL. */
+extern void (*xi_wii_exit_keyboard)(void);
 void xi_wii_exit_park(const char *where) __attribute__((noreturn));
 uint32_t xi_wii_exit_parked_count(void);
 int xi_wii_exit_thread_parked(lwp_t t);

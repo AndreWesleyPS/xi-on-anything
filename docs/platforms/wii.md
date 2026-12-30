@@ -613,8 +613,9 @@ With a Nunchuk, hold Z to give every control except the D-pad and HOME a second 
 | D-pad | Menu directions | Menu directions |
 | HOME, held 1 s | Back to the loader | Back to the loader |
 
-There is no keyboard. The game's own soft keyboard is the only way to type. `FFXI_WII_PAD=0`
-turns the controllers off.
+A USB keyboard works as on the PC, for chat, macros and menus. Plug it in at any time. The layout is
+US English. Without one, type with the game's soft keyboard. `FFXI_WII_KBD=0` turns USB keyboards
+off, and `FFXI_WII_PAD=0` the controllers.
 
 Push the stick lightly to walk, or further to run.
 `FFXI_PAD_RUN=0` gives the game the stick as it is.
@@ -713,8 +714,8 @@ Other useful switches: `FFXI_WII_GFX=0` (draw nothing), `FFXI_WII_WIDESCREEN=0|1
   reads from the card, more so on a slow or tired card.
 - **Memory is tight.** In big crowds MEM2 can run low. Some character meshes then fall back to the
   game's own, slower skinning.
-- **No keyboard.** Chat is typed with the game's soft keyboard only.
-- **No GameCube pad or USB keyboard.**
+- **No GameCube pad.**
+- **USB keyboards** have the US layout only. The launcher does not use them.
 - **IOS quirks.** A blocking socket call stalls every thread, and an SD write can stall for a long
   time on a tired card. The way out is bounded at every step and a watchdog finishes it. If the game
   hangs while exiting, set `FFXI_WII_EXIT_MARKS=1`. A row of numbered squares on the TV then shows how
