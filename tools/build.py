@@ -443,6 +443,7 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\frametrace.c', 'host\\pace.c',
              'host\\kzpose.c', 'host\\kzpose_core.c', 'host\\kzpose_fast.c',
              'host\\kzpose_trace.c', 'host\\calclight.c', 'host\\envfast.c',
+             'host\\collfast.c',
              'host\\mathfast.c', 'host\\ftol.c', 'host\\uifast.c',
              'host\\uipkt.c', 'host\\kzdraw.c',
              'host\\svc\\life.c', 'host\\svc\\config.c', 'host\\svc\\svc.c',

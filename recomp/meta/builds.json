@@ -3426,7 +3426,9 @@
         "main_menu_open": "0x10160500",
         "key_action": "0x10124ff0",
         "auc_bid_result": "0x101d90a0",
-        "auc_bid_send": "0x100dfcd0"
+        "auc_bid_send": "0x100dfcd0",
+        "coll_ray": "0x1016dc90",
+        "coll_place": "0x1016d4b0"
       },
       "modern": {
         "mgr": "0x106229f0",
