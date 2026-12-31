@@ -196,6 +196,7 @@
 #include "../platforms/web/web_bridge.h"
 #endif
 #include "calclight.h"
+#include "collfast.h"
 #include "envfast.h"
 #include "ftol.h"
 #include "kzdraw.h"
@@ -3675,6 +3676,7 @@ int main(int argc, char **argv)
 #endif
 	kzpose_setup();
 	mathfast_setup();
+	collfast_setup();
 	kzdraw_setup();
 	calclight_setup();
 	ftol_setup();
