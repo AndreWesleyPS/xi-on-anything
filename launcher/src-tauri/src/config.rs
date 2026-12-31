@@ -286,7 +286,7 @@ pub struct LauncherConfig {
     pub base_registry: String,
     /// The graphics back end host64 draws with (gfx.rs, --gfx); empty: the client's own pick.
     pub gfx: String,
-    /// The game's text and the launcher's own (ui/i18n.js): "en" or "ja"; empty: English.
+    /// Launcher language (ui/i18n.js). Only Japanese changes the game's default language.
     pub language: String,
     /// Show the games of several accounts in one window (wall.rs), where the client can.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

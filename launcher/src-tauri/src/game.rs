@@ -925,9 +925,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_language_other_than_english_is_passed() {
+    fn only_japanese_changes_the_game_language() {
         assert!(language_args("").is_empty());
         assert!(language_args("en").is_empty());
+        assert!(language_args("zh-Hans").is_empty());
         assert_eq!(language_args("ja"), ["--language", "ja"]);
     }
 

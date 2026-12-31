@@ -10,7 +10,7 @@
 // {0*} puts the value in translated. Sentences and parts joined with " · " are looked up one by one
 // when the whole is not in the catalog.
 (() => {
-  const NAMES = { en: "English", ja: "日本語" };
+  const NAMES = { en: "English", ja: "日本語", "zh-Hans": "简体中文" };
   const ATTRS = ["title", "placeholder", "aria-label", "data-caption"]; // data-caption: text drawn by CSS
   // what players and addon authors wrote, and an account provider's own window
   const SKIP = "[translate=no], script, style, .addon-desc, .wz-path, #acct-label, #portrait-acct, #wallpaper-acct, #xi-provider-root";
