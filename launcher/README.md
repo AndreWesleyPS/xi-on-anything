@@ -4,6 +4,12 @@ The desktop and phone launcher for [xi-on-anything](https://github.com/ff-on-any
 It installs the game and `host64`, keeps accounts for LandSandBoat servers, signs in, and starts
 `host64` with what the sign-in produced.
 
+## Language
+
+Choose English, Japanese or Simplified Chinese on the welcome screen or
+in Settings. Simplified Chinese translates the launcher on desktop and
+mobile. The game uses its default language (English) with this option.
+
 ## Account providers
 
 The launcher has no other account system built in. Another kind of account comes from an external
