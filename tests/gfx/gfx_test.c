@@ -1746,8 +1746,20 @@ static void test_scene_rt_alpha(void)
 	}; /* (the first two words skipped: ibuf_off 4) */
 	GfxBuf *vb = gfx_buf_create(sizeof cv);
 	GfxBuf *ib = gfx_buf_create(sizeof idx);
+	/*
+	 * Earlier tests leave copies of their cards in the sun's cache, some
+	 * in front of this camera. A camera far away empties it. The card's
+	 * buffers are filled in an earlier frame than its draws, as a zone's
+	 * are: one filled as it is drawn counts as a moving object's.
+	 */
+	const float behind[3] = { 0, 0.5f, -1 };
+
+	fx_only("sun", 1.0f);
+	scene_begin(0, 0xFF000000u);
+	scene_end_at(behind, 0, 1000.0f, 1.0f, 0.1f);
 	gfx_buf_upload(vb, cv, sizeof cv);
 	gfx_buf_upload(ib, idx, sizeof idx);
+	gfx_present(NULL);
 	uint32_t texel[2] = { 0x00FFFFFFu, 0xFFFFFFFFu };
 	GfxTex *t = gfx_tex_create(GFX_TEX_2D, 21, 2, 1, 1, GFX_USE_SAMPLE);
 	gfx_tex_upload(t, 0, 0, texel, 8);

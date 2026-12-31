@@ -75,10 +75,20 @@ def current(required=True):
         if not required:
             return None
         raise SystemExit('%s missing: run tools/prepare.py first' % CHOSEN)
-    b = known()[chosen['build']]
+    return describe(chosen['build'], chosen['game'])
+
+
+def newest():
+    """The newest known build's record, for tests that need no game."""
+    return describe(max(known()), None)
+
+
+def describe(label, game):
+    """The record current() returns, for a build label and game folder."""
+    b = known()[label]
     return {
-        'build': chosen['build'],
-        'game': chosen['game'],
+        'build': label,
+        'game': game,
         'ffximain_meta': os.path.join(METADIR, b['FFXiMain.dll']['meta']),
         'ffxi_meta': os.path.join(METADIR, b['FFXi.dll']['meta']),
         'ffximain_sha': b['FFXiMain.dll']['sha256'],
@@ -99,7 +109,7 @@ def current(required=True):
         'crt': b['crt'],
         'modern': b.get('modern', {}),
         'modern_keys': sorted({k for other in known().values() for k in other.get('modern', {})}),
-        'features': features(chosen['build']),
+        'features': features(label),
     }
 
 
