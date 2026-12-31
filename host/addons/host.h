@@ -59,10 +59,11 @@ typedef struct Addon {
 	uint64_t prof_frame_ns; /* in the current frame */
 	int heap_kb; /* its Lua heap after its last call */
 	/*
-	 * gc_pace (core.c): the heap after the last full cycle, and whether
-	 * one is under way; 0 before the first frame
+	 * gc_pace (core.c): what was live at the last full cycle (0 before the
+	 * first frame), whether one is under way, the heap at the last frame,
+	 * and what was made since the cycle began
 	 */
-	int gc_live_kb, gc_collecting, gc_last_kb;
+	int gc_live_kb, gc_collecting, gc_last_kb, gc_made_kb;
 } Addon;
 
 /*

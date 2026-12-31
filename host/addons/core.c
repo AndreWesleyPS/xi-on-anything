@@ -1173,23 +1173,44 @@ int addons_control_frame(void)
 }
 
 /*
- * The addons' garbage is collected here, a little each frame, instead of
- * inside whichever call happens to allocate. Left to itself, LuaJIT does a
- * burst's collecting in the same frame as the burst, which held frames for
- * 100 to 200 ms. Each state's automatic collector is stopped; a cycle starts
- * once its heap has grown by half and is stepped within a time budget.
+ * The addons' garbage is collected here, a little each frame. LuaJIT on its
+ * own does a burst's collecting in the same frame as the burst, which held
+ * frames for 100 to 200 ms. Each state's own collector waits until the heap is
+ * GC_PAUSE percent of what was live, so it cannot grow without limit.
+ * All addons share one time budget a frame, a larger one while any is behind.
  * FFXI_ADDON_GC=0 leaves the collector alone.
  */
+#define GC_PAUSE 600
+#define GC_BUDGET_NS 600000
+#define GC_BEHIND_NS 4000000
+
+/* when the slice under way stops */
+static uint64_t g_gc_end;
+
 static int gc_slice(lua_State *L)
 {
-	uint64_t end = (uint64_t)(uintptr_t)lua_touserdata(L, 1);
 	int done = 0;
 
 	do
 		done = lua_gc(L, LUA_GCSTEP, 0);
-	while (!done && rt_monotonic_ns() < end);
+	while (!done && rt_monotonic_ns() < g_gc_end);
 	lua_pushboolean(L, done);
 	return 1;
+}
+
+/*
+ * Puts the threshold of the state's own collector at GC_PAUSE percent of what
+ * was live. A pause of 100 starts it at once, when the heap is past that.
+ */
+static void gc_hold(lua_State *L, int live_kb)
+{
+	int kb = lua_gc(L, LUA_GCCOUNT, 0) + 1;
+	int64_t pause = (int64_t)(live_kb + 1024) * GC_PAUSE / kb;
+
+	lua_gc(L, LUA_GCSETPAUSE, pause < 100 ? 100 : (int)pause);
+	lua_gc(L, LUA_GCRESTART, -1);
+	/* the cycles it runs by itself after this one */
+	lua_gc(L, LUA_GCSETPAUSE, GC_PAUSE);
 }
 
 static void gc_pace(void)
@@ -1206,7 +1227,7 @@ static void gc_pace(void)
 	}
 	if (!on || !g_naddons || g_depth)
 		return;
-	uint64_t start = rt_monotonic_ns(), total_end = start + 600000;
+	uint64_t start = rt_monotonic_ns(), budget = GC_BUDGET_NS;
 
 	next++;
 	for (unsigned int k = 0; k < g_naddons; ++k) {
@@ -1220,12 +1241,10 @@ static void gc_pace(void)
 
 		if (!a->gc_live_kb) {
 			a->gc_live_kb = kb ? kb : 1;
-			lua_gc(L, LUA_GCSTOP, 0);
+			gc_hold(L, a->gc_live_kb);
 			continue;
 		}
 		int live = a->gc_live_kb;
-		/* far ahead of the budget: let the collector run by itself */
-		int runaway = kb > live * 6 + 65536;
 		/*
 		 * the work follows what was made since the last frame, or a
 		 * cycle never ends in an addon that allocates a lot
@@ -1234,31 +1253,33 @@ static void gc_pace(void)
 		int behind = kb > live * 2 + 8192;
 
 		a->gc_last_kb = kb;
-		if (!a->gc_collecting && kb > live + live / 2 + 2048)
+		if (!a->gc_collecting && kb > live + live / 2 + 2048) {
 			a->gc_collecting = 1;
-		if (runaway)
-			lua_gc(L, LUA_GCRESTART, 0);
+			a->gc_made_kb = 0;
+		}
 		if (!a->gc_collecting)
 			continue;
+		a->gc_made_kb += made;
+		if (behind)
+			budget = GC_BEHIND_NS;
 		uint64_t now = rt_monotonic_ns();
 
-		if (now >= total_end && !made && !behind)
+		if (now >= start + budget)
 			continue;
 		uint64_t slice = 100000 + (uint64_t)made * 3000;
 
 		if (behind)
 			slice *= 2;
-		if (slice > 4000000)
-			slice = 4000000;
-		uint64_t end = now + slice;
+		g_gc_end = now + slice;
+		if (g_gc_end > start + budget)
+			g_gc_end = start + budget;
 		int top = lua_gettop(L);
 
 		lua_pushcfunction(L, gc_slice);
-		lua_pushlightuserdata(L, (void *)(uintptr_t)end);
 		/* a finalizer runs here: guarded, and marked as this addon's */
 		g_running[g_depth++] = a;
 		gt_noyield(1);
-		int r = guarded_pcall(a, L, 1, 1, 0);
+		int r = guarded_pcall(a, L, 0, 1, 0);
 
 		if (--g_depth == 0)
 			gt_noyield(0);
@@ -1271,19 +1292,24 @@ static void gc_pace(void)
 					       "error");
 		} else if (lua_toboolean(L, -1)) {
 			/*
-			 * what is left also holds what was made during the
-			 * cycle, so the live size may only grow slowly
+			 * What is left also holds what was made during the
+			 * cycle, so that is taken off. Counting it as live
+			 * would raise the limit with every cycle. The estimate
+			 * falls slowly, as a long cycle takes off too much.
 			 */
 			int after = lua_gc(L, LUA_GCCOUNT, 0) + 1;
+			int left = after - a->gc_made_kb;
 			int most = live + live / 8 + 1024;
+			int least = live - live / 8;
 
 			a->gc_collecting = 0;
-			a->gc_live_kb = after < most ? after : most;
+			if (left < least)
+				left = least;
+			a->gc_live_kb = left < most ? left : most;
 		}
 		lua_settop(L, top);
 		a->gc_last_kb = lua_gc(L, LUA_GCCOUNT, 0);
-		if (!runaway)
-			lua_gc(L, LUA_GCSTOP, 0);
+		gc_hold(L, a->gc_live_kb);
 		uint64_t took = rt_monotonic_ns() - now;
 
 		if (took > 20000000)
