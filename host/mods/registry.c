@@ -275,6 +275,9 @@ int mods_escape(void)
 		SDL_SetAtomicInt(&g_modal_escape, 1);
 		return 1;
 	}
+	/* typing takes Escape first, and the sheet stays open (le_poll) */
+	if (le_active())
+		return 0;
 	if (!SDL_GetAtomicInt(&g_sheet_up))
 		return 0;
 	SDL_SetAtomicInt(&g_escape, 1);

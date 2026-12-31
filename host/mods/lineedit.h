@@ -46,7 +46,7 @@ int le_poll(char *out, size_t n);
  */
 void le_end(void);
 void le_frame(void);
-int le_active(void);
+int le_active(void); /* any thread */
 /* What is typed so far, as le_poll gives it. */
 const char *le_text(void);
 /* Ends the typing as Enter does: the next le_poll gives LE_DONE. */

@@ -574,7 +574,7 @@ void mods_sheet_release(const struct mod *m);
 int mods_sheet_up(void);
 /*
  * Escape, from the event thread: returns 1 and closes the open sheet on
- * the next frame, or 0 when no sheet is open.
+ * the next frame, or 0 when no sheet is open or a text is being typed.
  */
 int mods_escape(void);
 /*
