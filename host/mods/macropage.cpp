@@ -455,7 +455,6 @@ void press_key(int k)
 
 void macro_watch(void)
 {
-	le_frame();
 	mcio_frame();
 }
 

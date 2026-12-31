@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "lineedit.h"
 #include "mods.h"
 #include "padset.h"
 #include "../svc/config.h"
@@ -17,10 +18,10 @@
  * setup is always on, as it also serves the game's own menus.
  */
 static const struct mod *const MODS[] = {
-	&MOD_ACTIONS, &MOD_CHAT,    &MOD_PARTY, &MOD_TARGET,  &MOD_TRUSTS,
-	&MOD_EQUIP,   &MOD_BLU,	    &MOD_PUP,	&MOD_MONSTER, &MOD_ASCEND,
-	&MOD_YESNO,   &MOD_ROWS,    &MOD_LISTS, &MOD_RACES,   &MOD_HUB,
-	&MOD_WINDOWS, &MOD_PADPAGE,
+	&MOD_ACTIONS, &MOD_CHAT,    &MOD_PARTY,	  &MOD_TARGET,	&MOD_TRUSTS,
+	&MOD_EQUIP,   &MOD_BLU,	    &MOD_PUP,	  &MOD_MONSTER, &MOD_ASCEND,
+	&MOD_YESNO,   &MOD_ROWS,    &MOD_LISTS,	  &MOD_RACES,	&MOD_GEAR,
+	&MOD_HUB,     &MOD_WINDOWS, &MOD_PADPAGE,
 };
 enum {
 	NMODS = SDL_arraysize(MODS),
@@ -172,6 +173,7 @@ void mods_frame(void)
 	struct queued q[QUEUE];
 	int n = 0;
 
+	le_frame();
 	/* each mod closes its own sheet when it no longer holds it */
 	if (SDL_SetAtomicInt(&g_escape, 0))
 		mods_sheet_release(g_sheet);
@@ -273,6 +275,9 @@ int mods_escape(void)
 		SDL_SetAtomicInt(&g_modal_escape, 1);
 		return 1;
 	}
+	/* typing takes Escape first, and the sheet stays open (le_poll) */
+	if (le_active())
+		return 0;
 	if (!SDL_GetAtomicInt(&g_sheet_up))
 		return 0;
 	SDL_SetAtomicInt(&g_escape, 1);

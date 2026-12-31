@@ -75,11 +75,12 @@ int mods_blocks(int block);
  * moncard.cpp (Monstrosity's windows), ascendcard.cpp (Trust Ascension),
  * rows.cpp (the game's small row menus), listcard.cpp (the game's lists
  * with no menu, the log out countdown), chococard.cpp (chocobo race
- * panels), hub.cpp (the main menu).
+ * panels), gear.c (gear rules, and gearpage.cpp their sheet), hub.cpp
+ * (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
 	MOD_TRUSTS, MOD_EQUIP, MOD_BLU, MOD_PUP, MOD_MONSTER, MOD_ASCEND,
-	MOD_YESNO, MOD_ROWS, MOD_LISTS, MOD_RACES, MOD_HUB;
+	MOD_YESNO, MOD_ROWS, MOD_LISTS, MOD_RACES, MOD_GEAR, MOD_HUB;
 /* The on-screen controller's setup (padpage.cpp): always on, no part. */
 extern const struct mod MOD_WINDOWS;
 extern const struct mod MOD_PADPAGE;
@@ -573,7 +574,7 @@ void mods_sheet_release(const struct mod *m);
 int mods_sheet_up(void);
 /*
  * Escape, from the event thread: returns 1 and closes the open sheet on
- * the next frame, or 0 when no sheet is open.
+ * the next frame, or 0 when no sheet is open or a text is being typed.
  */
 int mods_escape(void);
 /*

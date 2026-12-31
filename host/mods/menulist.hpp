@@ -110,6 +110,11 @@ struct MenuList {
 	int part = -1; /* the part of the row the last tap was on */
 };
 
+/*
+ * Starts a frame for a screen that draws all of itself: then only the
+ * menu_list_body_* calls are used. pt: the addons' pixels per point.
+ */
+void menu_list_begin(MenuList *l, float pt);
 /* Draws v in the rectangle a-b. pt: the addons' pixels per point. */
 void menu_list_draw(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 		    const MenuListView *v);

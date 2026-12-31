@@ -18,6 +18,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <SDL3/SDL.h>
+
 #include "../../runtime/portable/winapi/input.h"
 #include "lineedit.h"
 #include "mods.h"
@@ -42,12 +44,16 @@ static struct {
 	char typed[CAP], taken[CAP];
 } L;
 
+/* Mirrors L.on for the event thread: Escape. */
+static SDL_AtomicInt g_active;
+
 /* Frames left before our Escape is let go; 0 when it is not down. */
 static int g_escape;
 
 static void stop(void)
 {
 	L.on = 0;
+	SDL_SetAtomicInt(&g_active, 0);
 	xi_cmd_typed_text(0);
 }
 
@@ -114,6 +120,7 @@ int le_begin(const char *text, int max)
 		return 0;
 	memset(&L, 0, sizeof(L));
 	L.on = 1;
+	SDL_SetAtomicInt(&g_active, 1);
 	L.keys = input_cursor_now(INPUT_KEYBOARD);
 	xi_cmd_typed_text(1);
 	L.max = max;
@@ -203,7 +210,7 @@ void le_frame(void)
 
 int le_active(void)
 {
-	return L.on;
+	return SDL_GetAtomicInt(&g_active);
 }
 
 const char *le_text(void)
