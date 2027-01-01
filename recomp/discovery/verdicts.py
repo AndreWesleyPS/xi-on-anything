@@ -29,6 +29,8 @@ BUILDS = {
     0x4a55f89d: '2009-07-09',  # FFXi.dll
     0x6b113b4b: '2026-12-03',  # FFXiMain.dll
     0x6b113b3a: '2026-12-03',  # FFXi.dll
+    0x6a1fea8d: '2026-06-03',  # FFXiMain.dll
+    0x6a1fea7c: '2026-06-03',  # FFXi.dll
 }
 
 # NOT_CODE: false function starts (data records decoded as code, or aligned starts inside a real
@@ -229,6 +231,31 @@ VERDICTS = {
         },
     },
     ('ffxi', '2026-12-03'): {
+        'NOT_CODE': [0x100067d0],
+        'REDECODE': [0x100067c8],
+        'SWITCHES': {},
+    },
+    # Carried over from 2026-12-03 by newbuild.py carry; re-checked by the
+    # discovery pass.
+    ('ffximain', '2026-06-03'): {
+        'NOT_CODE': [
+            0x1030dac0, 0x1030eac0, 0x1030eb30, 0x10310a80, 0x1030f910,
+            0x101ae7b8, 0x10065700, 0x100f45e0, 0x1015d6f0, 0x1031e697,
+            0x1015bdf0,
+            # New in this build (its own gate). Inside `jmp [0x103cc4cc]`
+            # at 0x102d621d, the 0xcc read as padding.
+            0x102d6220,
+        ],
+        'REDECODE': [
+            0x101ae7b7, 0x10310a78, 0x100656fe, 0x1031e692, 0x1015bded,
+            0x102d621d,
+        ],
+        'SWITCHES': {
+            0x10006412: 21, 0x10006ff7: 11, 0x10221d7d: 9,
+            0x102a6e38: 4, 0x102ba859: 6,
+        },
+    },
+    ('ffxi', '2026-06-03'): {
         'NOT_CODE': [0x100067d0],
         'REDECODE': [0x100067c8],
         'SWITCHES': {},

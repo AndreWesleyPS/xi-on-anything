@@ -1,5 +1,16 @@
 {
   "builds": {
+    "2026-06-03": {
+      "wraps": {
+        "target_auto": "0x10083550"
+      },
+      "addresses": {
+        "target_check": "0x10083360",
+        "target_subject": "0x101cc0c0",
+        "target_left": "0x10083a70",
+        "target_right": "0x10083c30"
+      }
+    },
     "2026-12-03": {
       "wraps": {
         "target_auto": "0x10083710"

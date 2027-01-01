@@ -8,6 +8,7 @@ Every supported build is listed in `recomp/meta/builds.json`, keyed by the SHA-2
 
 | build | `FFXiMain.dll` SHA-256 | client version | taken from |
 | --- | --- | --- | --- |
+| 2026-06-03 | `9bafb397…66de` | `30260604_0` | loose `FFXiMain.dll`/`FFXi.dll` (no `patch.ver`; the version is from the archive's name) |
 | 2026-08-22 | `6f8844eb…3c3b` | `30260805_0` | a retail install |
 | 2026-09-03 | `f2245d1c…23e4` | `30260903_0` | a private-server install (no `patch.ver`) |
 | 2026-10-05 | `04288488…e872` | `30261006_0` | a private-server install's `FFXiMain.dll`, `FFXi.dll` and `patch.ver` |

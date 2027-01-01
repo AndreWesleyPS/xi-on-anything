@@ -1,5 +1,23 @@
 {
   "builds": {
+    "2026-06-03": {
+      "wraps": {
+        "menu_window_draw": "0x10117700",
+        "window_hit": "0x10118b40",
+        "window_hit_in": "0x10118b80",
+        "window_row_at": "0x10118be0",
+        "window_row_point": "0x1011ab20",
+        "menu_text_draw": "0x1011d720",
+        "sprite_draw": "0x1011fa90",
+        "sprite_draw_sized": "0x1011fbb0",
+        "moji_draw": "0x1011bfb0",
+        "compass_draw": "0x1021ff10",
+        "contact_actor": "0x100a86a0"
+      },
+      "addresses": {
+        "menu_window_tick": "0x10117450"
+      }
+    },
     "2026-09-03": {
       "wraps": {
         "menu_window_draw": "0x101177d0",
