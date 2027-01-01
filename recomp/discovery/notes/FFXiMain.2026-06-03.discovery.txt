@@ -1,0 +1,88 @@
+FFXiMain.dll / FFXi.dll build 2026-06-03: R1 function discovery for static recompilation
+=====================================================================================
+
+Retail files  loose copies (FFXI-30260604_0-DLLs.zip), no install folder and no patch.ver
+  FFXiMain.dll  SHA-256 9bafb39745250f70377cf457834efcebac67e0431ca977dae31961aeb6ff66de
+                PE timestamp 0x6a1fea8d (2026-06-03); unpacked .text 0x10001000-0x1032816e,
+                real entry 0x103162af
+  FFXi.dll      SHA-256 d112380ea0a2c2315b4b13a13afe60f61b1df32c6e2740a33975fed3b31df664
+                PE timestamp 0x6a1fea7c
+Metadata      FFXiMain.2026-06-03.meta.json, FFXi.2026-06-03.meta.json (ffxi-recomp-meta/1)
+Version       30260604_0, from the archive's name. The timestamp rule alone gives 30260603_0.
+
+What sets it apart
+------------------
+FFXi.dll: .text byte-identical to 2025-11-12 through 2026-12-03. Its metadata is 2026-12-03's
+with the new hash and label (newbuild.py meta).
+
+FFXiMain.dll: between 2025-12-26 and 2026-09-03, and close to the latter (the same function and
+switch counts).
+  - The item record is the older, smaller one, as in 2025-12-26: `mov [edi+0xccc],esi` at
+    0x1015bded, 0x14cc from 2026-09-03 on.
+  - The key item tables are where 2026-09-03 has them (0x9868, 0x9894, 0x19891, 0x198c8), not
+    where 2025-12-26 does, so the entry needs no "offsets".
+
+Carrying addresses over
+-----------------------
+Carried from 2026-12-03, which has the most addresses, and checked against separate carries from
+2026-09-03 (199 shared addresses) and 2026-11-02 (247). All agree.
+
+An address no byte window mapped was found again with call and jump targets left out of the
+comparison too, and by how its neighbours moved. Read by hand in both builds:
+  NOT_CODE 0x1015bdf0, REDECODE 0x1015bded   the 0xccc displacement above broke the window
+  cexi_item_general  0x1015bfb0  the same handler, with the smaller item record
+  ahcolors           0x101f50c7, 0x101f5165, 0x101f5191  the imm32 of each `mov ebp,<colour>`
+  cexi_slots         0x1022ae14  the imm32 of `cmp esi,<spell_recast+0x802>`
+  menus_conf1win     0x10375064  menu-table entries no code references; the names there match,
+  menus_display      0x10375b0c  and all three move by -0x10cc
+  menus_addons       0x103740ec
+  cexi_region        not an image address: cexi_sites.py's fixed REGION, kept
+The 129 patch spots hold the same retail bytes as 2026-12-03's, relocated pointers aside.
+
+Left out: the 346 "mods_" addresses and the key_action, auc_bid_* and coll_* wraps that only
+2026-12-03 has. The code using them has that build's struct offsets, and the item and auction
+records differ here.
+
+file_sum: ptr 0x10456a28, offset 0x20, from the unchanged caller at 0x1001141e. The sum loop
+gives 0x6f8f89b5 for this file. The same code gives the recorded sums of 2026-11-02 and
+2026-12-03.
+
+tools/version/frame_sites.py and cexi_sites.py (without --slots) find the same hooks, wraps and
+addresses as the carry. tools/mods.py found every mod's sites.
+
+The geometry section is 2025-11-12's, carried whole, with no layout: geometry_replay_test.py does
+not build at this commit, so the build keeps the translated skinning.
+
+Discovery
+---------
+Ghidra 11.3.2 headless (JDK 21), tools/version/discover.py. The first run ended with one suspect
+function, then 0 after one new verdict. 0 conflicts, switch review 0.
+
+New verdict
+  NOT_CODE 0x102d6220, REDECODE 0x102d621d
+    0x102d6220 is inside `jmp [0x103cc4cc]` (ff 25 cc c4 3c 10) at 0x102d621d. The 0xcc in the
+    operand was read as padding before an aligned function start.
+
+Results
+-------
+                                  auto-analysis   after discovery   2026-09-03 after discovery
+functions in .text                14,158          21,762            21,762
+instructions                      890,108         995,832           996,083
+instruction bytes                 83.3%           93.0%             93.0%
+instructions outside functions    152,178         0                 0
+scaled-index switches             857             943               943
+tail_jumps                        -               2,166             2,165
+
+Verification
+------------
+macOS arm64: prepare -> build 2026-06-03. boot64: translated 21,892 functions (211 with
+unimplemented instructions; 21,736 jmp and 156 int3 entry patches); BOOT64 OK. host64: built.
+Linux arm64 (a container): boot64 translated 21,892 functions; BOOT64 OK.
+iOS arm64: XIGame.dylib built (build_ios.py kit --sdk iphoneos); not run.
+Android arm64: libgame.so built (prebuilt_game.py); not run.
+Windows targets and Linux x86_64 not built.
+
+In game, macOS, the replay server with these DLLs over a December 2026 install's data: signs in,
+zones between markets, mines, noon, garden, effects, mob-spells and the two crowds, no faults.
+FFXI_TEXLOAD=check and FFXI_TEXCACHE=check: 0 differ on every line.
+Not yet tried on a live server (sign in, zone in, fight, zone again).

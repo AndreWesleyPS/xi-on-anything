@@ -1,5 +1,27 @@
 {
   "builds": {
+    "2026-06-03": {
+      "wraps": {
+        "list_init": "0x101f6460",
+        "list_set_line": "0x101f62b0",
+        "list_reposition": "0x10119040",
+        "list_jump": "0x1011b150"
+      },
+      "addresses": {
+        "list_clip": "0x101f6260",
+        "list_resize": "0x1011a4d0",
+        "game_new": "0x1031173b",
+        "button_ctor": "0x10119800",
+        "button_resource": "0x10119980",
+        "button_locate": "0x10119a00",
+        "button_shape": "0x10119b30",
+        "list_add_tail": "0x101263b0",
+        "item_ctrl_list": "0x10630c34",
+        "item_info": "0x10578204",
+        "item_ctrl_move": "0x1063094c",
+        "ui_windows": "0x105eed18"
+      }
+    },
     "2026-11-02": {
       "wraps": {
         "list_init": "0x101f7ec0",

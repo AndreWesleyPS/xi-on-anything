@@ -1,5 +1,22 @@
 {
   "builds": {
+    "2026-06-03": {
+      "wraps": {
+        "map_image": "0x101ee780",
+        "map_limits": "0x101edbf0",
+        "map_close": "0x101f9fd0",
+        "analog_key": "0x101238a0"
+      },
+      "addresses": {
+        "map_draw": "0x101fa550",
+        "map_zoom": "0x101ed9e0",
+        "map_glide": "0x101ef540",
+        "map_set_player": "0x101f8a50",
+        "key_level": "0x1036e3b0",
+        "map_pan_key_x": "0x101ef257",
+        "map_pan_key_y": "0x101ef264"
+      }
+    },
     "2026-11-02": {
       "wraps": {
         "map_image": "0x101f01a0",
