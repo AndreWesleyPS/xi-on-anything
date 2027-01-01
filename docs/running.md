@@ -280,6 +280,7 @@ and no newline. Numbers are unsigned decimal. Use a fresh positive
 | `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |
 | `FFXI_FX_FILE=<file>` | The saved graphics settings file, in place of `fx.txt` in the cache folder. |
 | `FFXI_ADDONS=0` | No addons. |
+| `FFXI_ADDON_GC=0` | Leave each addon's Lua garbage collector automatic. By default the host collects a little at the end of every frame, so a burst of collecting does not hold one frame. Addon heaps run larger. |
 | `FFXI_BUNDLED_TEXTURES=0` | Skip the bundled texture packs. |
 | `FFXI_GPU=<name>` | Vulkan: prefer the GPU whose name contains this. |
 | `FFXI_RT_OFF=1` | Vulkan: no ray tracing. |
