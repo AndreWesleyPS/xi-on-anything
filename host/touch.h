@@ -14,7 +14,7 @@ void touch_frame(int in_game);
 void touch_arrange(void);
 /*
  * How far the corner buttons reach into the game's picture from its left
- * edge, 0 to 1. 0 when they sit in a phone's black bar.
+ * edge, 0 to 1. 0 when they sit in the strip by a phone's cutout.
  */
 float touch_corner(void);
 #else

@@ -93,7 +93,7 @@ enum {
 	TOGGLE = 44, /* points: Apple's smallest tap target */
 	TOGGLE_MARGIN =
 		16, /* from the safe area's corner where there is no bar (an iPad) */
-	BAR_TOP = 44, /* down a phone's bar, clear of its ~62 pt corner */
+	BAR_TOP = 44, /* down a phone's strip, clear of its ~62 pt corner */
 };
 #define EDIT_HOLD_NS \
 	600000000 /* hold the toggle this long to edit the layout */
@@ -165,7 +165,7 @@ static float g_off[G_COUNT]
 static char g_shape[32]; /* window size in points ("874x402"); one layout each */
 static SDL_Window *g_win; /* the window last laid out for */
 static SDL_FRect g_safe; /* its safe area, in points */
-static int g_bar; /* the corner buttons sit in a phone's black bar */
+static int g_bar; /* the corner buttons sit in the strip by a phone's cutout */
 
 /* the fingers on the screen */
 typedef struct Finger {
@@ -585,8 +585,8 @@ static void layout(SDL_Window *win, int controls)
 		snprintf(g_shape, sizeof g_shape, "%s", shape), load_layout();
 	g_group = G_NONE;
 	/*
-	 * The toggle goes in a phone's black bar left of the game, else in
-	 * the safe area's top-left corner.
+	 * The toggle goes in the strip a phone's cutout leaves beside the
+	 * interface, else in the safe area's top-left corner.
 	 */
 	int bar = sx >= TOGGLE + 8;
 
@@ -607,15 +607,15 @@ static void layout(SDL_Window *win, int controls)
 	 */
 	int stick_only = !lobby && touch_mods_on() && !g_editing &&
 			 !modern_gamepad_open();
-	/* The lock goes under it in a phone's bar, right of it on an iPad. */
+	/* The lock goes under it in a phone's strip, right of it on an iPad. */
 	if (!stick_only)
 		add(C_LOCK, 0, GFX_TOUCH_BUTTON,
 		    g_editing ? GFX_SYM_UNLOCK : GFX_SYM_LOCK, NULL,
 		    bar ? tx : tx + TOGGLE + 10, bar ? ty + TOGGLE + 10 : ty,
 		    TOGGLE * 0.5f, TOGGLE * 0.5f);
 	/*
-	 * Between the controller and the touch menus. In a phone's bar it goes
-	 * at the bottom: a camera cutout covers the middle.
+	 * Between the controller and the touch menus. In a phone's strip it
+	 * goes at the bottom: a camera cutout covers the middle.
 	 */
 	if (!lobby && !g_editing && mods_find("touch") >= 0)
 		add(C_STYLE, 0, GFX_TOUCH_BUTTON, GFX_SYM_NONE,
@@ -745,9 +745,9 @@ placed:
 
 		gameui_compass_at((int)(past * (float)mw / sw) + 68, mh - 40);
 	}
-	/* past the stick too, as parts of the safe area the game fills */
+	/* past the stick too, as parts of the screen */
 	if (sh <= 600)
-		gameui_compass_spot_set((g_stick_x + STICK + 8 - sx) / sw,
+		gameui_compass_spot_set((g_stick_x + STICK + 8) / (float)w,
 					(sh - 6) / sh);
 	/* Reset, Setup and Done, in the middle */
 	if (g_editing) {
@@ -789,7 +789,7 @@ static int group_at(float x, float y)
 
 /*
  * 1 while a mod's sheet covers the control. The sheet's own keys are in
- * the corner, so only buttons in a phone's black bar stay.
+ * the corner, so only buttons in the strip by a cutout stay.
  */
 static int covered(const Control *c)
 {
